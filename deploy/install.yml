@@ -21,7 +21,7 @@
 
     - name: Refuse unsupported guests and unsafe existing paths before changes
       ansible.builtin.script:
-        cmd: "{{ observer_source }}/tools/guest_check.py"
+        cmd: "{{ (observer_source + '/tools/guest_check.py') | quote }}"
         executable: /usr/bin/python3
       changed_when: false
       check_mode: false

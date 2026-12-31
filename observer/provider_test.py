@@ -34,7 +34,8 @@ def main(argv=None):
             job = providers.event_request(cfg, secrets, event)
         else:
             job = providers.heartbeat_request(secrets, failed=args.action == 'failure')
-        response = parallel({'provider': dict(job, timeout=5)}, 5)['provider']
+        # Use the same upper bound as recurring notifications.
+        response = parallel({'provider': dict(job, timeout=2)}, 2)['provider']
         accepted = (providers.event_accepted(response, secrets) if args.action in ('incident', 'recovery')
                     else providers.heartbeat_accepted(response))
         print(json.dumps({'action': args.action, 'transport_accepted': accepted,

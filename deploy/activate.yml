@@ -32,10 +32,14 @@
       changed_when: false
 
     - name: Verify real sandbox credentials state and clock without requests
-      ansible.builtin.systemd_service:
-        name: offsite-observer-preflight.service
-        daemon_reload: true
-        state: started
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: false
+
+    - name: Wait for completion of the sandbox preflight
+      ansible.builtin.command:
+        argv: [systemctl, start, offsite-observer-preflight.service]
+      changed_when: false
 
     - name: Stop recurring monitoring during the acceptance cycle
       ansible.builtin.systemd_service:
@@ -49,9 +53,9 @@
         state: stopped
 
     - name: Run first live cycle with strict outcomes before recurring execution
-      ansible.builtin.systemd_service:
-        name: offsite-observer-acceptance.service
-        state: started
+      ansible.builtin.command:
+        argv: [systemctl, start, offsite-observer-acceptance.service]
+      changed_when: true
 
     - name: Enable recurring execution after successful first cycle
       ansible.builtin.systemd_service:

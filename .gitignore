@@ -11,3 +11,6 @@ state/
 deploy/inputs.yml
 deploy/inventory.yml
 *.retry
+site.json
+*.zip
+offsite-private/

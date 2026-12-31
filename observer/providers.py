@@ -12,21 +12,27 @@ def native(cfg):
     return cfg['provider'].get('kind') == KIND
 
 
-def credentials(directory):
-    values = {}
+def validate_credentials(values):
     patterns = {
         'provider_token': r'[0-9]{5,20}:[A-Za-z0-9_-]{20,100}',
         'telegram_chat': r'-?[1-9][0-9]{0,19}',
         'heartbeat_token': r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
     }
-    from pathlib import Path
+    if set(values) != set(patterns):
+        raise ValueError('incomplete provider credentials')
     for name, pattern in patterns.items():
-        path = directory / name if hasattr(directory, '__truediv__') else Path(directory) / name
-        value = config.secure_file(path).decode('ascii').strip()
-        if not re.fullmatch(pattern, value):
+        if not re.fullmatch(pattern, values[name]):
             raise ValueError('invalid provider credential')
-        values[name] = value
     return values
+
+
+def credentials(directory):
+    from pathlib import Path
+    values = {}
+    for name in ('provider_token', 'telegram_chat', 'heartbeat_token'):
+        path = directory / name if hasattr(directory, '__truediv__') else Path(directory) / name
+        values[name] = config.secure_file(path).decode('ascii').strip()
+    return validate_credentials(values)
 
 
 def event_request(cfg, secrets, event):

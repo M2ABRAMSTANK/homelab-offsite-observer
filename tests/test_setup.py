@@ -1,0 +1,221 @@
+"""Guest wizard boundary tests. Never start a service or contact a provider."""
+from contextlib import nullcontext, redirect_stdout
+from copy import deepcopy
+import getpass
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+import unittest
+from unittest.mock import call, patch
+import warnings
+
+from observer import state
+from observer.acceptance import accepted
+from tools import bundle, setup
+
+
+SITE = {'gateway': 'edge.example.org', 'companion': 'peer.example.org'}
+VALUES = {'provider_token': '1234567:' + 'x' * 32, 'telegram_chat': '-123456789',
+          'heartbeat_token': '00000000-0000-4000-8000-000000000001'}
+HEALTHY = {'schema': 1, 'clock_trusted': True, 'provider_heartbeat': True,
+           'spool_events': 0, 'spool_dropped': 0,
+           'outcomes': {'wan_edge': True, 'edge_exposure': True, 'private_queue': None},
+           'incidents': {key: False for key in state.KEYS}}
+
+
+class GuestWizard(unittest.TestCase):
+    def setUp(self):
+        output = redirect_stdout(io.StringIO())
+        self.screen = output.__enter__()
+        self.addCleanup(output.__exit__, None, None, None)
+        no_process = patch('subprocess.Popen', side_effect=AssertionError('unexpected process'))
+        no_process.start()
+        self.addCleanup(no_process.stop)
+        self.addCleanup(self.assert_quiet)
+
+    def assert_quiet(self):
+        for value in VALUES.values():
+            self.assertNotIn(value, self.screen.getvalue())
+
+    def test_hidden_prompts_accept_single_check_url_and_refuse_visible_fallback(self):
+        inputs = list(VALUES.values())
+        inputs[-1] = 'https://hc-ping.com/' + inputs[-1]
+        with patch('os.path.lexists', return_value=False), patch('getpass.getpass', side_effect=inputs):
+            self.assertEqual(setup.collect_secrets(), VALUES)
+        def fallback(prompt):
+            warnings.warn('echo is enabled', getpass.GetPassWarning)
+            raise AssertionError('visible prompt')
+        with patch('os.path.lexists', return_value=False), patch('getpass.getpass', side_effect=fallback):
+            with self.assertRaises(getpass.GetPassWarning):
+                setup.collect_secrets()
+
+    def test_protected_files_take_precedence_and_never_silently_fall_back(self):
+        folder = Path('/root/offsite-private')
+        contents = {folder / filename: VALUES[key].encode('ascii') + b'\n'
+                    for key, (filename, _) in setup.TOKENS.items()}
+        def read(path, *, root=False):
+            self.assertTrue(root)
+            return contents[path]
+        with patch('os.path.lexists', return_value=True), patch.object(setup.guest_check, 'protected') as safe, \
+                patch.object(setup.config, 'secure_file', side_effect=read), \
+                patch('getpass.getpass', side_effect=AssertionError('unexpected prompt')):
+            self.assertEqual(setup.collect_secrets(), VALUES)
+            safe.assert_called_once_with(folder, directory=True, private=True)
+            contents[folder / 'heartbeat.token'] = b'invalid'
+            with self.assertRaises(ValueError):
+                setup.collect_secrets()
+            safe.side_effect = ValueError('unsafe')
+            with self.assertRaises(ValueError):
+                setup.collect_secrets()
+
+    def test_private_atomic_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / 'config.json'
+            setup.replace_file(file, b'inert')
+            setup.replace_file(file, b'active')
+            self.assertEqual(file.read_bytes(), b'active')
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+            with patch('os.replace', side_effect=OSError('interrupted')), self.assertRaises(OSError):
+                setup.replace_file(file, b'partial')
+            self.assertEqual(file.read_bytes(), b'active')
+            self.assertEqual(list(file.parent.iterdir()), [file])
+
+    def test_no_install_without_console_and_explicit_consent(self):
+        with patch.object(setup.sys.stdin, 'isatty', return_value=False), self.assertRaises(setup.Stop):
+            setup.setup({}, SITE, 'dummy')
+        with patch.object(setup.sys.stdin, 'isatty', return_value=True), \
+                patch.object(setup.sys.stdout, 'isatty', return_value=True), \
+                patch('builtins.input', return_value=''), patch.object(setup, 'setup_lock') as lock:
+            with self.assertRaises(setup.Stop):
+                setup.setup({}, SITE, 'dummy')
+            lock.assert_not_called()
+
+    def test_no_install_over_active_or_enabled_observer(self):
+        for replies in (['offsite-observer.service active'], ['', 'offsite-observer.timer enabled']):
+            with patch.object(setup, 'systemctl', side_effect=replies), self.assertRaises(setup.Stop):
+                setup.check_inputs(SITE, 'digest')
+
+    def test_only_identical_disabled_install_can_resume(self):
+        with patch.object(setup, 'ensure_quiet'), patch('os.path.lexists', return_value=True), \
+                patch.object(setup.config, 'secure_file', return_value=b'other\n') as marker, \
+                patch.object(setup.config, 'load', return_value=bundle.configuration(SITE, active=True)) as load, \
+                patch.object(setup, 'timer_state') as timer, patch.object(setup, 'secrets_from', return_value=VALUES):
+            with self.assertRaises(setup.Stop):
+                setup.check_inputs(SITE, 'digest')
+            marker.return_value = b'digest\n'
+            with self.assertRaises(setup.Stop):
+                setup.check_inputs(SITE, 'digest')
+            timer.assert_not_called()
+            load.return_value = bundle.configuration(SITE)
+            self.assertEqual(setup.check_inputs(SITE, 'digest'), VALUES)
+            timer.assert_called_once_with(False)
+
+    def test_failed_check_never_runs_provider_tests_or_activation(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(setup.sys.stdin, 'isatty', return_value=True), \
+                patch.object(setup.sys.stdout, 'isatty', return_value=True), \
+                patch.object(setup, 'setup_lock', return_value=nullcontext()), \
+                patch.object(setup, 'TemporaryDirectory', return_value=nullcontext(tmp)), \
+                patch.object(setup, 'check_inputs', return_value=VALUES), patch.object(setup, 'bootstrap'), \
+                patch.object(setup, 'install'), patch('builtins.input', side_effect=['INSTALL', 'CHECK']), \
+                patch.object(setup, 'start_test', return_value={'wan_edge': True, 'edge_exposure': None}), \
+                patch.object(setup, 'drill') as drill, patch.object(setup, 'activate') as activate:
+            with self.assertRaises(setup.Stop):
+                setup.setup({}, SITE, 'digest')
+            drill.assert_not_called()
+            activate.assert_not_called()
+
+    def test_each_drill_receipt_is_required_and_pings_are_spaced(self):
+        prompts = ['TEST', 'RECEIVED', 'DOWN', 'UP', 'FAILED', 'RESTORED']
+        actions = ['incident', 'recovery', 'heartbeat', 'heartbeat', 'failure', 'heartbeat']
+        for count, sent in enumerate((0, 2, 3, 4, 5, 6, 6)):
+            with patch('builtins.input', side_effect=prompts[:count] + ['']), \
+                    patch.object(setup, 'provider_test', side_effect=actions) as provider, \
+                    patch.object(setup, 'wait_until') as wait, patch.object(setup.time, 'monotonic', return_value=5):
+                if count == len(prompts):
+                    setup.drill()
+                    self.assertEqual([args.args[0] for args in wait.call_args_list], [125, 66])
+                else:
+                    with self.assertRaises(setup.Stop):
+                        setup.drill()
+                self.assertEqual(provider.call_args_list, [call(action) for action in actions[:sent]])
+
+    def test_wrong_action_missing_event_and_provider_failure_block_acceptance(self):
+        for report in ({'action': 'incident', 'transport_accepted': False},
+                       {'action': 'incident', 'transport_accepted': True, 'event_id': 'invalid'},
+                       {'action': 'recovery', 'transport_accepted': True, 'event_id': 'a' * 32}):
+            with patch.object(setup, 'start_test', return_value=report), self.assertRaises(setup.Stop):
+                setup.provider_test('incident')
+        with patch('builtins.input', return_value='TEST'), \
+                patch.object(setup, 'provider_test', return_value='a' * 32), self.assertRaises(setup.Stop):
+            setup.drill()
+
+    def test_journal_requires_the_right_unit_a_fresh_timestamp_and_latest_result(self):
+        def entry(unit, stamp, message):
+            return json.dumps({'_SYSTEMD_UNIT': unit, '__MONOTONIC_TIMESTAMP': str(stamp), 'MESSAGE': message})
+        old = entry(setup.WORKER, 98, json.dumps(HEALTHY))
+        wrong = entry(setup.ACCEPTANCE, 101, json.dumps(HEALTHY))
+        fresh = entry(setup.WORKER, 101, json.dumps(HEALTHY))
+        with patch.object(setup, 'command', return_value=old + '\n' + wrong) as command:
+            self.assertIsNone(setup.fresh_report(setup.WORKER, 99))
+            command.return_value += '\n' + fresh
+            self.assertEqual(setup.fresh_report(setup.WORKER, 99), HEALTHY)
+            command.return_value += '\n' + entry(setup.WORKER, 102, 'malformed')
+            with self.assertRaises(setup.Stop):
+                setup.fresh_report(setup.WORKER, 99)
+
+    def test_healthy_evidence_is_typed_and_complete(self):
+        self.assertTrue(accepted(HEALTHY))
+        for key, bad in [('schema', True), ('provider_heartbeat', 1), ('spool_events', False),
+                         ('spool_dropped', 0.0), ('incidents', {}), ('outcomes', None)]:
+            self.assertFalse(accepted(dict(HEALTHY, **{key: bad})))
+        for key in ('incidents', 'outcomes'):
+            for field in HEALTHY[key]:
+                changed = deepcopy(HEALTHY)
+                del changed[key][field]
+                self.assertFalse(accepted(changed))
+                changed[key][field] = 0
+                self.assertFalse(accepted(changed))
+
+    def test_failed_or_running_worker_cannot_reuse_previous_health(self):
+        values = 'Result=success\nActiveState=inactive\nExecMainStartTimestampMonotonic=123\n'
+        with patch.object(setup, 'systemctl', return_value=values) as show, \
+                patch.object(setup, 'fresh_report', return_value=HEALTHY) as report:
+            self.assertTrue(setup.current_cycle(90))
+            report.assert_called_once_with(setup.WORKER, 123)
+            show.return_value = values.replace('inactive', 'activating')
+            self.assertFalse(setup.current_cycle(90))
+            show.return_value = values.replace('success', 'exit-code')
+            with self.assertRaises(setup.Stop):
+                setup.current_cycle(90)
+            report.assert_called_once()
+
+    def test_failed_activation_restores_both_flags_and_stops_timer_and_workers(self):
+        for failure in (setup.Stop('play failed'), KeyboardInterrupt(), None):
+            with patch('builtins.input', return_value='ACTIVATE'), patch.object(setup, 'ensure_quiet'), \
+                    patch.object(setup, 'timer_state') as timer, patch.object(setup, 'systemctl') as ctl, \
+                    patch.object(setup, 'secrets_from', return_value=VALUES), \
+                    patch.object(setup.config, 'load', return_value=bundle.configuration(SITE)), \
+                    patch.object(setup, 'play', side_effect=failure), patch.object(setup, 'command'), \
+                    patch.object(setup, 'fresh_report', return_value=HEALTHY), \
+                    patch.object(setup, 'current_cycle', side_effect=setup.Stop('scheduled failure')), \
+                    patch.object(setup, 'replace_file') as save:
+                with self.assertRaises((setup.Stop, KeyboardInterrupt)):
+                    setup.activate(Path('/unused'), SITE, VALUES)
+                self.assertEqual([json.loads(c.args[1]) for c in save.call_args_list],
+                                 [bundle.configuration(SITE, active=True), bundle.configuration(SITE)])
+                self.assertEqual(ctl.call_args_list, [call('disable', '--now', setup.TIMER),
+                                                      call('stop', setup.WORKER, setup.ACCEPTANCE)])
+                self.assertEqual(timer.call_args_list[-1], call(False))
+
+    def test_all_recovery_actions_attempted_if_systemctl_fails(self):
+        with patch.object(setup, 'systemctl', side_effect=setup.Stop('unavailable')) as ctl, \
+                patch.object(setup, 'replace_file') as save, patch.object(setup, 'timer_state') as state_check:
+            with self.assertRaisesRegex(setup.Stop, 'URGENT'):
+                setup.disarm(SITE)
+            self.assertEqual(ctl.call_count, 2)
+            self.assertEqual(json.loads(save.call_args.args[1]), bundle.configuration(SITE))
+            state_check.assert_called_once_with(False)
