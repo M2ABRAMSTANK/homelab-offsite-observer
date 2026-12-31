@@ -32,9 +32,11 @@ def platform():
     virt = subprocess.run(['systemd-detect-virt', '--container'], capture_output=True, timeout=5)
     if virt.returncode or virt.stdout.strip() != b'lxc' or not Path('/run/systemd/system').is_dir():
         raise ValueError('systemd LXC guest required')
-    mappings = [list(map(int, line.split())) for line in Path('/proc/self/uid_map').read_text().splitlines()]
-    if not any(start == 0 and outside > 0 for start, outside, count in mappings):
-        raise ValueError('unprivileged UID mapping required')
+    for name in ('uid_map', 'gid_map'):
+        mappings = [list(map(int, line.split())) for line in (Path('/proc/self') / name).read_text().splitlines()]
+        if (not any(start == 0 for start, _, _ in mappings)
+                or any(outside <= 0 or count <= 0 for _, outside, count in mappings)):
+            raise ValueError('unprivileged UID and GID mappings required')
 
 
 def paths():
@@ -43,14 +45,16 @@ def paths():
     for name in ('/opt/offsite-observer', '/etc/offsite-observer',
                  '/etc/systemd/system/offsite-observer.service.d',
                  '/etc/systemd/system/offsite-observer-preflight.service.d',
+                 '/etc/systemd/system/offsite-observer-public-test.service.d',
                  '/etc/systemd/system/offsite-observer-acceptance.service.d',
                  '/etc/systemd/system/offsite-observer-provider-test@.service.d'):
-        protected(name, directory=True)
+        protected(name, directory=True, private=name == '/etc/offsite-observer')
         path = Path(name)
         if path.exists():
             for entry in path.rglob('*'):
                 protected(entry, directory=entry.is_dir(), private=name == '/etc/offsite-observer')
-    for name in ('offsite-observer-preflight.service', 'offsite-observer-acceptance.service', 'offsite-observer-provider-test@.service'):
+    for name in ('offsite-observer-preflight.service', 'offsite-observer-public-test.service',
+                 'offsite-observer-acceptance.service', 'offsite-observer-provider-test@.service'):
         protected('/etc/systemd/system/' + name)
     for suffix in ('service', 'timer'):
         protected('/etc/systemd/system/offsite-observer.' + suffix)
@@ -66,7 +70,8 @@ def paths():
         if Path('/var/lib/offsite-observer').exists() or Path('/var/lib/offsite-observer').is_symlink():
             raise ValueError('state exists without service account')
         return
-    if (account.pw_uid == 0 or account.pw_dir != '/nonexistent'
+    if (group is None or account.pw_gid != group.gr_gid or account.pw_gid == 0
+            or account.pw_uid == 0 or account.pw_dir != '/nonexistent'
             or account.pw_shell != '/usr/sbin/nologin'
             or os.getgrouplist(account.pw_name, account.pw_gid) != [account.pw_gid]):
         raise ValueError('unsafe existing service account')

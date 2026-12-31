@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 
 from .checks import json_object, integer
 from .transport import endpoint
@@ -46,7 +47,7 @@ def load(path, *, secure=False):
             raise ValueError("invalid or duplicate negative check name")
         names.add(spec["name"])
         endpoint(spec["url"])
-        if spec["expected"] not in {"http_denial", "post_tls_eof", "post_tls_reset"}:
+        if spec["expected"] not in {"http_denial", "post_tls_eof", "post_tls_reset", "post_tls_abort"}:
             raise ValueError("invalid negative response class")
         if type(spec["statuses"]) is not list or len(spec["statuses"]) > 8:
             raise ValueError("invalid negative statuses")
@@ -76,15 +77,41 @@ def load(path, *, secure=False):
     return cfg
 
 
+def _systemd_read_acl(fd, path, meta):
+    """Linux systemd may retain root ownership and grant just this UID read access.
+
+    A named-user ACL appears as group mode 040 in stat. A plain group-readable
+    file, a different user, a broader ACL or a source outside the unit is unsafe.
+    """
+    parent = Path(path).parent
+    if (os.getuid() == 0 or meta.st_uid != 0 or stat.S_IMODE(meta.st_mode) != 0o440
+            or str(parent) != os.environ.get("CREDENTIALS_DIRECTORY")
+            or parent.parent != Path("/run/credentials")
+            or not re.fullmatch(r"offsite-observer(?:-preflight|-acceptance|-public-test"
+                                r"|-provider-test@(?:incident|recovery|heartbeat|failure))?\.service",
+                                parent.name)):
+        return False
+    # Linux posix_acl_xattr_header v2, followed by canonical <tag, perm, id>
+    # entries for owner, named user, owning group, mask and other.
+    unused = 0xffffffff
+    entries = [(1, 4, unused), (2, 4, os.getuid()), (4, 0, unused), (16, 4, unused), (32, 0, unused)]
+    expected = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
+    try:
+        return os.getxattr(fd, "system.posix_acl_access") == expected
+    except (AttributeError, OSError):
+        return False
+
+
 def secure_file(path, *, root=False):
-    flags = os.O_RDONLY | os.O_NOFOLLOW
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     fd = os.open(path, flags)
     try:
         meta = os.fstat(fd)
-        if not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o077 or meta.st_size > 32768 or meta.st_nlink != 1:
+        if not stat.S_ISREG(meta.st_mode) or meta.st_size > 32768 or meta.st_nlink != 1:
             raise ValueError("credential/config permissions or size invalid")
-        if meta.st_uid != (0 if root else os.getuid()):
-            raise ValueError("credential/config owner invalid")
+        if meta.st_uid != (0 if root else os.getuid()) or meta.st_mode & 0o077:
+            if root or not _systemd_read_acl(fd, path, meta):
+                raise ValueError("credential/config access invalid")
         with os.fdopen(fd, "rb", closefd=False) as fp:
             return fp.read(32769)
     finally:

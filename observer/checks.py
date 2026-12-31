@@ -83,6 +83,10 @@ def negative(response, spec):
         return None
     if spec["expected"] == "http_denial":
         return response.kind == "http" and response.status in spec["statuses"]
+    if spec["expected"] == "post_tls_abort":
+        # Some edges close cleanly or reset depending on the TLS/TCP stack.
+        # Both classes require a verified handshake and zero HTTP bytes.
+        return response.status == 0 and response.kind in {"post_tls_eof", "post_tls_reset"}
     return response.status == 0 and response.kind == spec["expected"]
 
 

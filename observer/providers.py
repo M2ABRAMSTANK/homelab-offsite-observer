@@ -37,6 +37,7 @@ def event_request(cfg, secrets, event):
     payload = {'chat_id': int(secrets['telegram_chat']), 'text': text,
                'protect_content': True, 'disable_web_page_preview': True}
     return {'url': 'https://api.telegram.org/bot' + secrets['provider_token'] + '/sendMessage',
+            'public_only': True,
             'payload': json.dumps(payload, separators=(',', ':')).encode('ascii')}
 
 
@@ -55,7 +56,7 @@ def event_accepted(response, secrets):
 
 def heartbeat_request(secrets, failed=False):
     return {'url': 'https://hc-ping.com/' + secrets['heartbeat_token'] + ('/fail' if failed else ''),
-            'payload': b''}
+            'public_only': True, 'payload': b''}
 
 
 def heartbeat_accepted(response):

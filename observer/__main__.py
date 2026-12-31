@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 from . import config, providers
 from .acceptance import accepted
@@ -13,13 +14,15 @@ from .state import lock, read
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Outbound-only observer. Default: validate without network or writes.")
     parser.add_argument("--config", default="config.example.json")
-    parser.add_argument("--live", action="store_true", help="Explicitly activate one cycle; requires enabled configuration.")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--live", action="store_true", help="Explicitly activate one cycle; requires enabled configuration.")
     parser.add_argument("--state-dir", default="/var/lib/offsite-observer")
-    parser.add_argument("--preflight", action="store_true", help="Check credential copies, state and clock without network.")
+    modes.add_argument("--preflight", action="store_true", help="Check credential copies, state and clock without network.")
+    modes.add_argument("--public-test", action="store_true", help="Probe the public edge without notification credentials or state.")
     parser.add_argument("--require-healthy", action="store_true", help="Fail the one-shot unless every configured probe is healthy and delivery queues are clear.")
     args = parser.parse_args(argv)
     try:
-        protected = args.live or args.preflight
+        protected = args.live or args.preflight or args.public_test
         cfg = config.load(args.config, secure=protected)
         if not protected:
             print(json.dumps({"schema": 1, "mode": "dry-run", "configuration_valid": True,
@@ -32,6 +35,15 @@ def main(argv=None):
         directory = os.environ.get("CREDENTIALS_DIRECTORY", "")
         if not directory or Path(args.config).resolve() != (Path(directory) / "config").resolve():
             raise ValueError("live configuration must match the protected credential copy")
+        if args.public_test:
+            from .runner import clock_trusted, probe
+            if not providers.native(cfg) or cfg["private"]["enabled"] or not clock_trusted():
+                raise ValueError("public test requires a trusted clock and public-only profile")
+            responses, wan, _, exposure = probe(cfg, {}, True, time.monotonic() + 17)
+            print(json.dumps({"wan_edge": wan, "edge_exposure": exposure,
+                              "checks": {k: v.kind for k, v in responses.items()},
+                              "provider_requests": 0, "state_writes": 0}))
+            return 0 if wan and exposure is True else 2
         credentials = (providers.credentials(directory) if providers.native(cfg) else
                        {"provider_token": config.token(directory, "provider_token")})
         if cfg["private"]["enabled"]:

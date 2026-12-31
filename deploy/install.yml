@@ -226,6 +226,17 @@
         group: root
         mode: '0644'
 
+    - name: Install public-only test with config but no provider token or private drop-in
+      ansible.builtin.copy:
+        content: |
+          {{ lookup('ansible.builtin.file', observer_source + '/systemd/offsite-observer.service')
+             | replace('--live', '--public-test')
+             | replace('LoadCredential=provider_token:/etc/offsite-observer/provider.token', '') }}
+        dest: /etc/systemd/system/offsite-observer-public-test.service
+        owner: root
+        group: root
+        mode: '0644'
+
     - name: Install explicitly invoked provider acceptance test unit
       ansible.builtin.copy:
         content: "{{ lookup('ansible.builtin.file', observer_source + '/systemd/offsite-observer.service') | regex_replace('ExecStart=.*', 'ExecStart=/usr/bin/python3 -B -m observer.provider_test %i --send') }}\n"
@@ -236,7 +247,15 @@
 
     - name: Verify unit syntax on the target systemd version
       ansible.builtin.command:
-        argv: [systemd-analyze, verify, /etc/systemd/system/offsite-observer.service, /etc/systemd/system/offsite-observer.timer]
+        argv:
+          - systemd-analyze
+          - verify
+          - /etc/systemd/system/offsite-observer.service
+          - /etc/systemd/system/offsite-observer.timer
+          - /etc/systemd/system/offsite-observer-public-test.service
+          - /etc/systemd/system/offsite-observer-preflight.service
+          - /etc/systemd/system/offsite-observer-provider-test@.service
+          - /etc/systemd/system/offsite-observer-acceptance.service
       changed_when: false
       when: not ansible_check_mode
 

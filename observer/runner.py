@@ -86,25 +86,14 @@ def _provider(cfg, token, payload, identifier, deadline, heartbeat=False):
     return response.tls and response.kind == "http" and response.status in {200, 202, 204}
 
 
-def cycle(cfg, credentials, directory):
-    deadline = time.monotonic() + BUDGET
-    state = read(directory, now=time.time())
-    trusted = clock_trusted()
-    now = time.time()
-    # This heartbeat describes observer execution, even when every home check fails.
-    # Never replay/spool liveness: delayed heartbeats could conceal observer death.
+def probe(cfg, credentials, trusted, work_deadline):
+    """Run the configured probes without touching the spool or providers."""
     native = providers.native(cfg)
-    # Native completion heartbeat is sent after persistence; reserve its budget
-    # before either probe phase and event dispatch. It never replays old liveness.
-    work_deadline = deadline - 2.5 if native else deadline
-    provider_ok = not state["events"] if native else _provider(cfg, credentials["provider_token"], {
-        "schema": 1, "observer_id": cfg["observer_id"], "type": "heartbeat",
-        "at": utc(now), "clock_trusted": trusted,
-    }, secrets.token_hex(16), deadline, heartbeat=True)
     nonce = secrets.token_hex(16)
     jobs = {
-        "readiness": {"url": cfg["readiness"]["url"]},
-        "freshness": {"url": cfg["freshness"]["url"], "headers": {"X-Observer-Nonce": nonce}},
+        "readiness": {"url": cfg["readiness"]["url"], "public_only": native},
+        "freshness": {"url": cfg["freshness"]["url"], "public_only": native,
+                      "headers": {"X-Observer-Nonce": nonce}},
     }
     if cfg["private"]["enabled"]:
         jobs["private"] = {"url": cfg["private"]["url"], "proxy": cfg["private"]["socks_port"],
@@ -120,12 +109,31 @@ def cycle(cfg, credentials, directory):
                            max_age=cfg["private"]["max_pending_seconds"])
     exposure = None
     if wan:
-        negatives = parallel({spec["name"]: {"url": spec["url"], "negative": True}
+        negatives = parallel({spec["name"]: {"url": spec["url"], "negative": True, "public_only": native}
                               for spec in cfg["negative"]},
                              min(8, max(0, work_deadline - time.monotonic() - (2.3 if native else 0.3))))
         outcomes = [negative(negatives[spec["name"]], spec) for spec in cfg["negative"]]
         exposure = False if False in outcomes else (True if all(v is True for v in outcomes) else None)
         responses.update({"negative_" + k: v for k, v in negatives.items()})
+    return responses, wan, private, exposure
+
+
+def cycle(cfg, credentials, directory):
+    deadline = time.monotonic() + BUDGET
+    state = read(directory, now=time.time())
+    trusted = clock_trusted()
+    now = time.time()
+    # This heartbeat describes observer execution, even when every home check fails.
+    # Never replay/spool liveness: delayed heartbeats could conceal observer death.
+    native = providers.native(cfg)
+    # Native completion heartbeat is sent after persistence; reserve its budget
+    # before either probe phase and event dispatch. It never replays old liveness.
+    work_deadline = deadline - 2.5 if native else deadline
+    provider_ok = not state["events"] if native else _provider(cfg, credentials["provider_token"], {
+        "schema": 1, "observer_id": cfg["observer_id"], "type": "heartbeat",
+        "at": utc(now), "clock_trusted": trusted,
+    }, secrets.token_hex(16), deadline, heartbeat=True)
+    responses, wan, private, exposure = probe(cfg, credentials, trusted, work_deadline)
     now = time.time()
     for key, outcome in {"wan_edge": wan, "private_queue": private, "edge_exposure": exposure,
                          "clock": trusted, "provider_path": None if native else provider_ok}.items():

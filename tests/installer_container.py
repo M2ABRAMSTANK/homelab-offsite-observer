@@ -70,6 +70,10 @@ data['offsite-observer.service']['ActiveState'] = 'inactive'
 Path('/run/fake-systemctl.json').write_text(json.dumps(data))
 print('PASS: activating oneshot worker requires update consent')
 units = [str(path) for path in Path('/etc/systemd/system').glob('offsite-observer*.service')]
+public_test = Path('/etc/systemd/system/offsite-observer-public-test.service').read_text()
+assert '--public-test' in public_test and '--live' not in public_test
+assert [line for line in public_test.splitlines() if line.startswith('LoadCredential=')] == [
+    'LoadCredential=config:/etc/offsite-observer/config.json']
 subprocess.run(['systemd-analyze', 'verify'] + units, check=True)
 print('PASS: all generated units pass Debian systemd syntax verification')
 result = subprocess.run(['ansible-playbook', '-i', 'deploy/inventory.local.yml', 'deploy/activate.yml'], capture_output=True)

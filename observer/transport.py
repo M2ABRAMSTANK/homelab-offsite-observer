@@ -178,7 +178,31 @@ def read_chunked(fp):
         body.extend(chunk)
 
 
-def request(url, *, timeout=8, headers=None, payload=None, proxy=None, negative=False):
+def public_socket(host, port, timeout):
+    """Check the entire answer set, then connect without a second DNS lookup."""
+    answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    for family, _, _, _, address in answers:
+        ip = ipaddress.ip_address(address[0])
+        if (family not in (socket.AF_INET, socket.AF_INET6)
+                or not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_loopback
+                or ip.is_unspecified or ip.is_link_local
+                or (ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo
+                                        or ip not in ipaddress.ip_network("2000::/3")
+                                        or ip in ipaddress.ip_network("2001:db8::/32")
+                                        or ip in ipaddress.ip_network("3fff::/20")))):
+            raise ValueError("non-public DNS answer")
+    for family, socktype, proto, _, address in answers:
+        sock = socket.socket(family, socktype, proto)
+        try:
+            sock.settimeout(timeout)
+            sock.connect(address)
+            return sock
+        except OSError:
+            sock.close()
+    raise OSError("public connection unavailable")
+
+
+def request(url, *, timeout=8, headers=None, payload=None, proxy=None, negative=False, public_only=False):
     started = time.monotonic()
     result = Response("network_error")
     raw = secured = response = stream = None
@@ -186,11 +210,17 @@ def request(url, *, timeout=8, headers=None, payload=None, proxy=None, negative=
         parsed = response and type(response.status) is int and 100 <= response.status <= 599
         if (stream and stream.received) or parsed:
             return "invalid_response"
-        return verified_kind if result.tls else unverified_kind
+        # A reset during sendall cannot establish how the server handled a GET.
+        return verified_kind if result.tls and stream is not None else unverified_kind
     try:
         host, port, path = endpoint(url)
         # Direct public probes never use HTTP(S)_PROXY or ALL_PROXY environment values.
-        raw = socket.create_connection(("127.0.0.1", proxy) if proxy else (host, port), timeout)
+        if public_only:
+            if proxy is not None:
+                raise ValueError("public requests cannot use a proxy")
+            raw = public_socket(host, port, timeout)
+        else:
+            raw = socket.create_connection(("127.0.0.1", proxy) if proxy else (host, port), timeout)
         if proxy:
             socks_connect(raw, host, port)
         context = ssl.create_default_context()
