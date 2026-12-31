@@ -1,16 +1,22 @@
 # Operations
 
-Use [DEPLOYMENT.md](DEPLOYMENT.md) for install, configuration, provider tests and
-activation. The package runs natively under systemd in an unprivileged Debian
+For a preconfigured ZIP follow [Hosting](HOSTING.md), including
+[its stop and recovery guide](HOSTING.md#recover-or-stop). For a manual
+checkout use [Deployment](DEPLOYMENT.md). The package runs under systemd in an unprivileged Debian
 12/13 LXC; the Docker image under `tests/` is only a local validation fixture.
 
-## Observe and stop
+## Observe
+
+For a ZIP installation the following command checks the local installation,
+timer and fresh scheduled result. It sends no network requests.
+
+```sh
+/usr/bin/python3 -I -S -B /root/Observer.zip status
+```
 
 ```sh
 systemctl list-timers offsite-observer.timer
 journalctl -u offsite-observer.service --since '-10 minutes' --no-pager
-systemctl disable --now offsite-observer.timer
-systemctl stop offsite-observer.service
 ```
 
 Evidence contains fixed probe classes, timestamps, booleans and aggregate counters,
@@ -33,6 +39,21 @@ three failed cycles and queues Telegram notification; successful requests recove
 it after two cycles. New provider-path events are sent on the following cycle.
 A home outage alone does not stop successful execution heartbeats.
 
+## Stop and resume
+
+Arrange maintenance with the owner. A missed heartbeat should alert after
+the 60 s period and 60 s grace plus delivery time. In the guest run
+
+```sh
+systemctl disable --now offsite-observer.timer
+systemctl stop 'offsite-observer*.service'
+```
+
+For a previously accepted installation with unchanged configuration, first
+check trusted time and preserved state, then run `systemctl enable --now offsite-observer.timer`.
+Check for a fresh healthy cycle and an actual recovery notification.
+Never use this shortcut to start a new or failed installation.
+
 ## Update safely
 
 Arrange a monitoring maintenance window and preserve an encrypted backup first.
@@ -49,6 +70,12 @@ service writable or unexpectedly shared. Existing state is not erased or chowned
 away from an unexpected owner. Missing private input paths preserve existing
 configuration and credential sources; supplied paths deliberately replace them.
 Re-run preflight and acceptance/activation afterward.
+
+The ZIP setup command is for initial installation and retry of an identical,
+disabled handoff. A manual change or upgrade invalidates the ZIP's original
+provenance. Retire the old `/etc/offsite-observer/handoff.sha256` marker
+when switching to manual maintenance and keep the new source revision in
+the protected operator record. Do not copy an old marker to a new installation.
 
 For rollback, reinstall the prior reviewed source revision with the same process.
 The schema remains version 1. Preserve the current state before any restore;

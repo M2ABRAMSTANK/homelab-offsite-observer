@@ -21,6 +21,7 @@ from tools import bundle, deployment_check, guest_check
 ETC = Path('/etc/offsite-observer')
 APP = Path('/opt/offsite-observer')
 STATE = Path('/var/lib/offsite-observer')
+UNITS = Path('/etc/systemd/system')
 PRIVATE = Path('/root/offsite-private')
 TIMER = 'offsite-observer.timer'
 WORKER = 'offsite-observer.service'
@@ -183,6 +184,17 @@ def collect_secrets():
     return providers.validate_credentials(values)
 
 
+def select_secrets(existing):
+    if existing is None:
+        return collect_secrets()
+    reply = input('This handoff is installed and disabled. Type REUSE to keep the installed credentials, '
+                  'REPLACE to supply all three again, or press Enter to stop > ').strip()
+    if reply == 'REUSE':
+        return existing
+    require(reply == 'REPLACE', 'Credential selection cancelled. No changes made.')
+    return collect_secrets()
+
+
 def replace_file(destination, data):
     with NamedTemporaryFile(dir=destination.parent, delete=False) as file:
         temporary = Path(file.name)
@@ -206,7 +218,7 @@ def check_inputs(site, digest):
         timer_state(False)
         return secrets_from(ETC)
     require(not any(os.path.lexists(p) for p in (APP, STATE))
-            and not list(Path('/etc/systemd/system').glob('offsite-observer*')),
+            and not list(UNITS.glob('offsite-observer*')),
             'Existing observer files found. Use the update or recovery procedure.')
     return None
 
@@ -230,6 +242,18 @@ def play(root, name, inputs):
             cwd=root, env=env, timeout=600)
 
 
+def check_source(files):
+    """A matching handoff marker alone cannot establish the installed revision."""
+    expected = {name for name in bundle.FILES
+                if name.startswith('observer/') or name in ('tools/guest_check.py', 'tools/deployment_check.py')}
+    actual = {str(p.relative_to(APP)) for p in APP.rglob('*.py')}
+    require(actual == expected, 'Installed source set differs. Check for a manual update.')
+    for name in expected:
+        require((APP / name).read_bytes() == files[name], 'Installed source mismatch.')
+    for unit in (WORKER, TIMER):
+        require((UNITS / unit).read_bytes() == files['systemd/' + unit], 'Installed unit mismatch.')
+
+
 def install(root, files, site, digest, values):
     for name in bundle.FILES:
         target = root / name
@@ -249,9 +273,7 @@ def install(root, files, site, digest, values):
     })
     timer_state(False)
     guest_check.paths()
-    for name in bundle.FILES:
-        if name.startswith('observer/') or name in ('tools/guest_check.py', 'tools/deployment_check.py'):
-            require((APP / name).read_bytes() == files[name], 'Installed source mismatch.')
+    check_source(files)
     require(config.secure_file(ETC / 'config.json', root=True) == (private / 'config.json').read_bytes()
             and secrets_from(ETC) == values, 'Installed inputs do not match the validated settings.')
     deployment_check.validate(ETC)
@@ -293,10 +315,12 @@ def disarm(site):
     print('Timer disabled. Activation flags restored to false. State retained.')
 
 
-def activate(root, site, values):
+def activate(root, site, values, files):
     confirm('ACTIVATE', 'Enable recurring monitoring every 30 seconds only after all receipts are confirmed?')
     ensure_quiet()
     timer_state(False)
+    guest_check.paths()
+    check_source(files)
     require(secrets_from(ETC) == values and config.load(ETC / 'config.json', secure=True) == bundle.configuration(site),
             'Inputs changed during the drill. Activation refused.')
     since = time.monotonic_ns() // 1000
@@ -317,11 +341,12 @@ def activate(root, site, values):
         raise
 
 
-def status(site, digest):
+def status(site, digest, files):
     require(config.secure_file(ETC / 'handoff.sha256', root=True) == (digest + '\n').encode(),
             'Installed handoff does not match this file.')
     require(config.load(ETC / 'config.json', secure=True) == bundle.configuration(site, active=True),
             'Configuration is not active or differs from this file.')
+    check_source(files)
     timer_state(True)
     deadline = time.monotonic() + 22
     while not current_cycle(time.monotonic_ns() // 1000 - 90_000_000):
@@ -345,11 +370,7 @@ def setup(files, site, digest):
     confirm('INSTALL', 'Dedicated unprivileged LXC with approved public targets? Install Debian packages, '
             'the local service and its protected credentials with monitoring off?')
     with setup_lock():
-        values = check_inputs(site, digest)
-        if values is None:
-            values = collect_secrets()
-        else:
-            print('Resuming this disabled installation with its existing credentials.')
+        values = select_secrets(check_inputs(site, digest))
         bootstrap()
         with TemporaryDirectory(prefix='offsite-setup-', dir='/run') as directory:
             root = Path(directory)
@@ -360,7 +381,7 @@ def setup(files, site, digest):
                     'Offsite public checks failed. Verify DNS, TLS, clock and the expected edge behavior.')
             print('Readiness, nonce freshness and both metrics denials passed.')
             drill()
-            activate(root, site, values)
+            activate(root, site, values, files)
 
 
 def interrupted(signum, frame):
@@ -383,7 +404,7 @@ def run(action, files, revision, site, digest):
             bundle.describe(site, revision)
             setup(files, site, digest)
         else:
-            status(site, digest)
+            status(site, digest, files)
         print('Share this line privately with the owner')
         print('OBSERVER_OK', utc(time.time()), revision, 'timer=active public=healthy heartbeat=accepted '
               'pending=0 dropped=0 private=off')

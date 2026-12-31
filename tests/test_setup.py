@@ -93,6 +93,38 @@ class GuestWizard(unittest.TestCase):
                 setup.setup({}, SITE, 'dummy')
             lock.assert_not_called()
 
+    def test_disabled_retry_can_correct_a_mistyped_token_with_explicit_consent(self):
+        with patch.object(setup, 'collect_secrets', return_value=VALUES) as collect, \
+                patch('builtins.input', side_effect=['', 'REUSE', 'REPLACE']):
+            with self.assertRaises(setup.Stop):
+                setup.select_secrets(VALUES)
+            self.assertEqual(setup.select_secrets(VALUES), VALUES)
+            collect.assert_not_called()
+            self.assertEqual(setup.select_secrets(VALUES), VALUES)
+            collect.assert_called_once()
+
+    def test_source_check_refuses_extra_modules_changed_code_and_modified_timer(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(setup, 'APP', Path(folder) / 'app'), \
+                patch.object(setup, 'UNITS', Path(folder) / 'units'):
+            files = {n: n.encode('ascii') for n in bundle.FILES}
+            for name, data in files.items():
+                if name.startswith('systemd/'):
+                    target = setup.UNITS / Path(name).name
+                elif name.startswith('observer/') or name in ('tools/guest_check.py', 'tools/deployment_check.py'):
+                    target = setup.APP / name
+                else:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            setup.check_source(files)
+            for target in (setup.APP / 'observer/runner.py', setup.UNITS / setup.TIMER, setup.APP / 'unexpected.py'):
+                saved = target.read_bytes() if target.exists() else None
+                target.write_bytes(b'changed')
+                with self.assertRaises(setup.Stop):
+                    setup.check_source(files)
+                if saved is not None:
+                    target.write_bytes(saved)
+
     def test_no_install_over_active_or_enabled_observer(self):
         for replies in (['offsite-observer.service active'], ['', 'offsite-observer.timer enabled']):
             with patch.object(setup, 'systemctl', side_effect=replies), self.assertRaises(setup.Stop):
@@ -119,7 +151,8 @@ class GuestWizard(unittest.TestCase):
                 patch.object(setup.sys.stdout, 'isatty', return_value=True), \
                 patch.object(setup, 'setup_lock', return_value=nullcontext()), \
                 patch.object(setup, 'TemporaryDirectory', return_value=nullcontext(tmp)), \
-                patch.object(setup, 'check_inputs', return_value=VALUES), patch.object(setup, 'bootstrap'), \
+                patch.object(setup, 'check_inputs'), patch.object(setup, 'select_secrets', return_value=VALUES), \
+                patch.object(setup, 'bootstrap'), \
                 patch.object(setup, 'install'), patch('builtins.input', side_effect=['INSTALL', 'CHECK']), \
                 patch.object(setup, 'start_test', return_value={'wan_edge': True, 'edge_exposure': None}), \
                 patch.object(setup, 'drill') as drill, patch.object(setup, 'activate') as activate:
@@ -196,6 +229,7 @@ class GuestWizard(unittest.TestCase):
     def test_failed_activation_restores_both_flags_and_stops_timer_and_workers(self):
         for failure in (setup.Stop('play failed'), KeyboardInterrupt(), None):
             with patch('builtins.input', return_value='ACTIVATE'), patch.object(setup, 'ensure_quiet'), \
+                    patch.object(setup.guest_check, 'paths'), patch.object(setup, 'check_source'), \
                     patch.object(setup, 'timer_state') as timer, patch.object(setup, 'systemctl') as ctl, \
                     patch.object(setup, 'secrets_from', return_value=VALUES), \
                     patch.object(setup.config, 'load', return_value=bundle.configuration(SITE)), \
@@ -204,7 +238,7 @@ class GuestWizard(unittest.TestCase):
                     patch.object(setup, 'current_cycle', side_effect=setup.Stop('scheduled failure')), \
                     patch.object(setup, 'replace_file') as save:
                 with self.assertRaises((setup.Stop, KeyboardInterrupt)):
-                    setup.activate(Path('/unused'), SITE, VALUES)
+                    setup.activate(Path('/unused'), SITE, VALUES, {})
                 self.assertEqual([json.loads(c.args[1]) for c in save.call_args_list],
                                  [bundle.configuration(SITE, active=True), bundle.configuration(SITE)])
                 self.assertEqual(ctl.call_args_list, [call('disable', '--now', setup.TIMER),

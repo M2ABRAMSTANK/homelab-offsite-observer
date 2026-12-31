@@ -1,4 +1,8 @@
-# Deploy on an offsite Proxmox LXC
+# Manual deployment on an offsite Proxmox LXC
+
+**Have a preconfigured ZIP?** Follow [Hosting](HOSTING.md) instead. This page
+describes the separate checkout-based workflow, including optional components
+that the ZIP does not ship or configure.
 
 This guide supplies a complete install/configure/test/activate workflow. The
 hosting operator supplies a guest; the monitoring owner supplies targets,
@@ -23,7 +27,7 @@ needs no TUN or extra LXC capabilities. Application target restrictions are not 
 egress firewall.
 
 The installer checks Debian/Python, systemd, LXC virtualization and an unmapped
-host-root boundary (`/proc/self/uid_map`). It refuses bare hosts, privileged LXC
+host-root boundary (`/proc/self/uid_map` and `gid_map`). It refuses bare hosts, privileged LXC
 and Docker. It never modifies the Proxmox host or provisions/destroys guests.
 
 ## 2. Install disabled
@@ -32,7 +36,7 @@ Obtain the reviewed source revision and run inside the guest console as root:
 
 ```sh
 apt-get update
-apt-get install --no-install-recommends python3 ansible-core ca-certificates dbus systemd
+apt-get install --no-install-recommends python3 python3-apt ansible-core ca-certificates dbus systemd
 ANSIBLE_CONFIG=deploy/ansible.cfg ansible-playbook -i deploy/inventory.local.yml deploy/install.yml
 ```
 
@@ -73,12 +77,12 @@ return `ok: true`, a positive message ID and the **exact intended chat ID**.
 A successful API response still needs handset receipt confirmation.
 
 Create a [Healthchecks.io simple check](https://healthchecks.io/docs/configuring_checks/)
-with period **60 seconds**, grace **30 seconds**, POST-only pings, and a direct
+with period **60 seconds**, grace **60 seconds**, POST-only pings, and a direct
 email or independent push integration you can receive when Telegram/home are
 unavailable. Use the UUID, not an account-management API key. Disable content
 filtering for this empty-body ping and verify that the check is not paused.
-Nominal missing-heartbeat detection is 90 seconds after the last accepted ping;
-provider scheduling/delivery adds latency, which the acceptance drill measures.
+Nominal missing-heartbeat detection is 120 seconds after the last accepted ping.
+Provider scheduling and delivery add latency, which the acceptance drill measures.
 Do not configure its only notification destination as Telegram.
 
 Copy `deploy/inputs.example.yml` outside the checkout and adjust file paths.
@@ -137,7 +141,19 @@ Keep auth keys off argv/history. Verify allowed target access and denial of an
 unrelated host and port **through that proxy**, with no direct fallback. Re-run
 installation after changing private mode so its credential drop-ins match.
 
-## 6. Provider acceptance, then activation
+## 6. Public checks, provider acceptance and activation
+
+For the public-only native configuration, first test the monitored sites from
+the actual service sandbox with monitoring still disabled. This unit loads
+only the configuration. It makes no provider requests and writes no probe state.
+
+```sh
+systemctl start offsite-observer-public-test.service
+journalctl -b -u offsite-observer-public-test.service -n 10 --no-pager
+```
+
+Require a fresh result with both `wan_edge` and `edge_exposure` true.
+Private and legacy profiles use their own acceptance cycle.
 
 These commands deliberately contact providers and may notify the configured
 recipient. Run only when the monitoring owner is ready to receive the tests:
@@ -146,6 +162,7 @@ recipient. Run only when the monitoring owner is ready to receive the tests:
 systemctl start offsite-observer-provider-test@incident.service
 journalctl -u offsite-observer-provider-test@incident.service -n 10 --no-pager
 systemctl start offsite-observer-provider-test@recovery.service
+journalctl -u offsite-observer-provider-test@recovery.service -n 10 --no-pager
 systemctl start offsite-observer-provider-test@heartbeat.service
 ```
 
@@ -156,6 +173,8 @@ Then run the heartbeat test again and confirm recovery. Separately run
 `offsite-observer-provider-test@failure.service`, confirm its failure notification,
 and then run `@heartbeat.service` again. An explicit `/fail` alone does not test
 missing-heartbeat detection. Provider tests never change the monitoring spool.
+Space pings, including tests and the first scheduled cycles, within the
+[provider's rate limit](https://healthchecks.io/docs/http_api/).
 
 Set `provider.contract_verified` and `enabled` true in your protected source config,
 then re-run `install.yml` with your private inputs. From the source checkout:

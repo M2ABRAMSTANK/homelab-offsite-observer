@@ -7,6 +7,24 @@ trusted CA store, and independent notification infrastructure. The observer has 
 loopback behind existing TLS. No real host, credentials or provider acceptance
 is included in public source.
 
+## Review a handoff before trusting it
+
+The [ZIP comparison](docs/HOSTING.md#verify-the-zip) runs from a separately
+reviewed Git checkout. The ZIP is unsigned. Its contents and self-reported
+digest alone cannot authenticate a sender. Verify the expected commit,
+digest and both public names independently. Never give the reviewer tokens.
+Running any ZIP action, even inspection, executes code from it.
+
+The guest installer runs with root privileges inside a dedicated unprivileged
+LXC. It uses trusted guest package sources, the local console and the supplied
+localhost inventory. It creates no host login or remote shell. The owner sees
+only notifications and any evidence the operator chooses to return. The sites
+and providers see the guest's public egress address. A compromised guest root,
+hypervisor or package source can compromise credentials. Use a dedicated bot
+and single-check ping secret. Revoke both if the guest or a backup is exposed.
+
+## Runtime boundary
+
 Untrusted remote servers may return stale, oversized, malformed, compressed,
 misleading or slow responses. The runtime verifies TLS/hostname, nonce, schema,
 freshness and exact negative behavior, limits data and subprocess lifetime, and
@@ -26,6 +44,8 @@ Missing heartbeats must be evaluated externally. A powered-off observer or faile
 provider path cannot alert itself. Transport acknowledgment is not proof of
 recipient delivery. All real notification paths, denied tailnet targets, clock
 trust, guest sandbox behavior and encrypted restore remain deployment gates.
+Tailnet verification applies only if private coverage is added separately.
+The ZIP never provisions or uses a tailnet.
 
 For review findings, describe the affected code and reproduce with synthetic
 targets. Do not post real infrastructure names, addresses, tokens, recipient

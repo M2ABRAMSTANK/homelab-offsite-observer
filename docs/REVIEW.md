@@ -2,6 +2,10 @@
 
 ## Source review
 
+For a private handoff, start with the
+[independent ZIP comparison](HOSTING.md#verify-the-zip). Authenticate the
+commit, digest and two names separately. No reviewer needs access to secrets.
+
 This repository is intentionally generic, with a fresh independent Git history.
 Review every tracked file and commit before public publication. There must be no
 real home DNS name, host/guest inventory, private network address, recipient,
@@ -12,6 +16,9 @@ not just an ordinary tracked diff. No deployment follows from public publication
 
 Reproduce `make test` and `make demo`. The suite exercises:
 
+- Deterministic ZIP layout, member and site restrictions, tamper refusal,
+  isolated inspection, confirmation gates, failed activation and stale evidence.
+- Native public address checks and systemd credential ACL acceptance/refusal.
 - Freshness nonce mismatch, ±120-second boundaries, stale/naive timestamps,
   missing `no-store`, clock uncertainty, exact JSON/schema/types/count bounds.
 - Real verified TLS, untrusted CA/wrong hostname, pre-TLS failure, post-TLS EOF,
@@ -53,7 +60,7 @@ source evidence; it does not emulate the hosting guest or public-network vantage
 | Private path | Exact hostname/port, minimal token representation, OS trust, loopback userspace daemon, approved observer tag/grant | Disabled by example |
 | Denied tailnet paths | Through proxy, forbidden host and port attempts are denied; permitted target succeeds; no routes/SSH/exit-node grant | Not run |
 | Notification | Native Telegram exact-recipient acknowledgment and actual incident/recovery receipt; Healthchecks independent notification. Prove Telegram failure while Healthchecks remains reachable. Legacy adapters additionally need their documented deduplication contract. | Native Telegram + independent Healthchecks implemented; real delivery unverified |
-| External dead-man | Stop observer; three missed nominal heartbeats alert externally. Separately fail adapter/provider path and prove independent fallback. Native pings follow persisted probe/event work; legacy pings prove only pre-probe reachability. Recovery verified | External Healthchecks connector implemented; stopped-guest timing unverified |
+| External dead-man | Stop the observer and measure the alert and recovery. Native Healthchecks uses 60 s period plus 60 s grace and pings after persisted probe/event work. Three missed 30 s heartbeats applies only to the legacy pre-probe adapter. Separately test provider loss and independent fallback. | External Healthchecks connector implemented. Stopped-guest timing unverified. |
 | Provider failure | Observed health and delivery backlog remain distinct; bounded spool/backoff, expiry/drop behavior, retained-event order, ambiguous-send duplicates and both provider-path failures verified end-to-end | Local tests only |
 | Backup/restore | Encrypted daily backups with approved retention; isolated restore networking off, protected data recovered, dry-run contacts nothing | Operator-managed; not run |
 | Live authorization | Explicit host/network/provider actions approved after review; config enabled and contract_verified set by operator | No deployment authorization here |

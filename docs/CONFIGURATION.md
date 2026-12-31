@@ -4,6 +4,11 @@ Use `config.telegram.example.json` for the native Telegram + Healthchecks deploy
 `config.example.json` retains the original generic adapter configuration. Both use
 schema 1; unknown keys remain errors.
 
+For [the ZIP workflow](HOSTING.md) the reviewed [profile](../tools/bundle.py)
+generates this configuration. Its only inputs are the two public names. The
+gateway must also report `"apns_connectivity":"ok"` in its readiness response.
+Both `/metrics` checks use `post_tls_abort`. Private coverage stays disabled.
+
 [`config.example.json`](../config.example.json) is the complete schema-1 shape.
 [`observer/config.py`](../observer/config.py) is its executable validator. Unknown
 keys at every configuration level are errors; there are no environment-based
@@ -21,14 +26,15 @@ configuration size is 32 KiB. Invalid config exits with a fixed error class.
 | `negative` | list of 1–8 checks, each with exactly the fields below |
 | `negative[].name` | unique non-sensitive 1–64 character identifier, same alphabet as observer ID |
 | `negative[].url` | absolute HTTPS DNS URL |
-| `negative[].expected` | `http_denial`, `post_tls_eof` or `post_tls_reset` |
+| `negative[].expected` | `http_denial`, `post_tls_eof`, `post_tls_reset` or `post_tls_abort` |
 | `negative[].statuses` | for `http_denial`, 1–8 exact integer HTTP 400–499 statuses; otherwise `[]` |
 | `private.enabled` | boolean; `false` means no private request or private-health claim |
 | `private.url` | HTTPS private DNS URL; resolved only in SOCKS5 when enabled |
 | `private.socks_port` | integer 1024–65535; proxy host is fixed at `127.0.0.1` |
 | `private.max_pending_seconds` | integer 0–3600; example `60` is provisional |
-| `provider.heartbeat_url` | HTTPS endpoint implementing the execution-heartbeat contract |
-| `provider.events_url` | HTTPS endpoint implementing the incident-event contract |
+| `provider.kind` | Native only, exactly `telegram_healthchecks` |
+| `provider.heartbeat_url` | Legacy only, HTTPS endpoint implementing the execution-heartbeat contract |
+| `provider.events_url` | Legacy only, HTTPS endpoint implementing the incident-event contract |
 | `provider.contract_verified` | boolean; live run requires `true` after independent acceptance |
 
 All HTTPS endpoint paths must be URL-encoded ASCII. Ports default to 443 and can
@@ -41,6 +47,11 @@ it does not verify that systemd created the directory. The supplied unit is the
 mechanism that uses `LoadCredential` for protected sources. A manual live
 invocation therefore lacks the unit's sandbox, deadline and resource limits and
 is not an activation procedure.
+
+In native mode, all direct public checks and both provider requests use a
+single DNS lookup per connection attempt. Any non-public answer in the set
+blocks the request. Connections use a vetted numeric address with the original
+DNS name for TLS. This does not control how the host routes those addresses.
 
 ## Requests and exact responses
 
@@ -93,9 +104,11 @@ TLS with a well-formed HTTP/1.0 or HTTP/1.1 status line, valid complete headers,
 and unambiguous header framing. Its body is deliberately not read.
 `post_tls_eof` requires no HTTP response bytes and an EOF after verified TLS;
 `post_tls_reset` requires a reset after verified TLS with no HTTP response bytes.
-Status/partial-status followed by an abort is malformed/inconclusive and never passes.
-A different abort class
-fails an eligible check. TLS/DNS/pre-TLS connection failure and timeout are
+`post_tls_abort` explicitly accepts either of these zero-byte classes. All
+three require the complete request to have been sent after TLS verification.
+An HTTP status or partial response followed by an abort cannot pass.
+An abort outside the selected class fails an eligible check.
+TLS/DNS/pre-TLS connection failure and timeout are
 inconclusive. Fixture results do not prove the real edge's expected behavior;
 its exact behavior must be independently measured and configured.
 
@@ -129,7 +142,8 @@ Native credential names are `provider_token` (dedicated bot token),
 `telegram_chat` (signed numeric chat ID) and `heartbeat_token` (check UUID).
 They are loaded from `provider.token`, `telegram_chat.token` and `heartbeat.token`
 by systemd; optional `private_token` is unchanged. Source files are root-owned
-0600 under `/etc/offsite-observer`; runtime copies belong to the service user.
+0600 under `/etc/offsite-observer`. Service copies must be owner-only or use
+the [specific systemd read ACL](DESIGN.md#runtime-permissions-and-durability).
 Native secrets use specific grammars, not the generic bearer-token grammar below.
 
 Contracts: [Telegram sendMessage](https://core.telegram.org/bots/api#sendmessage),

@@ -1,30 +1,49 @@
 # Homelab off-site observer
 
-An outbound-only monitor for an independently hosted, **unprivileged Debian LXC
-on Proxmox**. It checks public HTTPS readiness, response freshness and unintended
-public exposure, with an optional private queue check through Tailscale userspace
-networking. Incident and recovery messages go directly to a dedicated Telegram
-bot; Healthchecks.io independently detects observer loss or undelivered events.
-The home notification queue is not part of this delivery path.
+An independent host checks whether the public HTTPS edge is healthy, fresh
+and keeping two metrics endpoints closed. An outbound-only service sends
+incidents and recoveries directly to a dedicated Telegram chat. Healthchecks
+emails the owner if the observer stops checking in or cannot deliver events.
+Both paths work independently of the monitored site's notification queue.
 
-**Includes an Ansible installer, explicit activation, provider acceptance tools,
-and a separately installable freshness canary.** Start with
-[the deployment guide](docs/DEPLOYMENT.md). You supply private targets and
-credentials; installing source leaves monitoring disabled. Installation readiness
-and successful tests do not mean an actual offsite guest or recipient has been
-verified. [Validation evidence and remaining field checks](docs/VALIDATION.md)
-state exactly what has been tested.
+## Received an Observer.zip?
 
-## Install in the guest
+1. **Review before running.** Get the expected commit and ZIP SHA-256 from
+   the monitoring owner over a trusted channel. Follow the
+   [independent verification steps and reviewer checklist](docs/HOSTING.md#verify-the-zip).
+   The verifier in the reviewed checkout compares every source byte without
+   executing code from the ZIP. Check the two supplied DNS names too.
+2. [Prepare a dedicated unprivileged Debian 12 or 13 systemd LXC](docs/HOSTING.md#prepare-the-guest)
+   and copy the verified ZIP to `/root/Observer.zip` inside it. Run the
+   following at the private **guest** root console. Never run it on Proxmox.
+
+   ```sh
+   /usr/bin/python3 -I -S -B /root/Observer.zip setup
+   ```
+
+3. Enter the three existing notification values at hidden prompts or provide
+   [protected files](docs/HOSTING.md#use-existing-credentials). The installer
+   starts disabled. Confirm the public checks, test notifications with the
+   owner and explicitly activate the timer. Return only the `OBSERVER_OK` line.
+
+Read [Start here](START-HERE.md) for the short operator guide and
+[Hosting](docs/HOSTING.md) for the full sequence, network flows, recovery and
+[how to build the private ZIP](docs/HOSTING.md#build-a-handoff-as-the-monitoring-owner).
+No private queue, VPN, inbound access, automatic updates or credentials are
+included in this handoff. The ZIP is a Python application, distinct from
+GitHub's source download. [Validation](docs/VALIDATION.md) records what has
+been tested and which checks still require the real guest and recipients.
+
+## Manual deployment from a checkout
 
 Create a dedicated Debian 12/13 unprivileged LXC (1 vCPU, 512 MiB RAM, 8 GiB local
 storage). Keep nesting, host devices, privileged mode and host mounts disabled.
-Use its Proxmox console; the observer does not require inbound SSH or public ports.
-From a reviewed checkout inside that guest, as root:
+Use its Proxmox console. No inbound SSH or public ports are required.
+From a reviewed checkout inside that guest, run the following as root.
 
 ```sh
 apt-get update
-apt-get install --no-install-recommends python3 ansible-core ca-certificates dbus systemd
+apt-get install --no-install-recommends python3 python3-apt ansible-core ca-certificates dbus systemd
 ANSIBLE_CONFIG=deploy/ansible.cfg ansible-playbook -i deploy/inventory.local.yml deploy/install.yml
 ```
 
@@ -50,7 +69,8 @@ Tailscale or contact providers.
 
 | Need | Document |
 |---|---|
-| Friend/hosting operator installation and acceptance | [Deployment](docs/DEPLOYMENT.md) |
+| Host or independently review the ZIP | [Hosting](docs/HOSTING.md) |
+| Manual install, optional private coverage and separate home canary | [Deployment](docs/DEPLOYMENT.md) |
 | Schema, probes and native/legacy provider contracts | [Configuration](docs/CONFIGURATION.md) |
 | Privileges, data flow and failure handling | [Design](docs/DESIGN.md) |
 | Updates, backup, restore and removal | [Operations](docs/OPERATIONS.md) |

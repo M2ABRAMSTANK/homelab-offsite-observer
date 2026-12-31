@@ -1,4 +1,29 @@
-# Deployment-source validation — 2026-11-04
+# Validation evidence
+
+## One-command handoff, 2026-12-31
+
+Use the [hosting guide](HOSTING.md) for an independent review. The package
+contains no credentials. The public tests use synthetic names, tokens and
+recipient identifiers. They need no production services.
+
+- A fresh checkout of the public mirror at `c417925` rebuilt the same
+  sample ZIP as the original checkout. A byte comparison matched and
+  appending data caused the verifier to refuse it. The isolated ZIP
+  application printed the same digest on Python 3.11 through 3.15 on macOS.
+- The local suite includes duplicate JSON keys, invalid or extra site fields,
+  unexpected archive members, hidden-input refusal, wrong or missing receipt
+  confirmations, failed activation rollback and evidence from an earlier run.
+  It also checks public DNS answer filtering, both permitted zero-byte
+  post-TLS aborts and the systemd credential read ACL.
+- `make demo` reported zero requests and zero state writes for both examples.
+  `make syntax-check` parsed install, activation and the separate home canary
+  play. The observer-only inventory has no canary host.
+
+These checks cannot establish the operator's guest policy, current public
+routes, human receipt, reboot behavior, provider outage response or restore.
+Record those [field checks](#required-field-acceptance) privately.
+
+## Earlier deployment validation, 2026-11-04
 
 The package implements installation and activation for a dedicated unprivileged
 Debian 12/13 Proxmox LXC, direct Telegram delivery, independent Healthchecks
@@ -6,7 +31,7 @@ liveness, and an optional separately installed home-edge freshness canary.
 No actual offsite guest, real provider account, recipient or home endpoint was
 contacted or configured during this source task.
 
-## Reproduced evidence
+### Reproduced evidence
 
 | Check | Result | Scope |
 |---|---|---|
@@ -66,7 +91,8 @@ It is a disposable-filesystem harness and substitutes systemctl there.
 
 ## Required field acceptance
 
-Use [Deployment](DEPLOYMENT.md), then retain evidence privately:
+Use [Hosting](HOSTING.md) or [manual deployment](DEPLOYMENT.md), then retain
+the following evidence privately.
 
 - Actual unprivileged Proxmox guest, sandbox/credential mounts, clock query,
   outbound policy, local storage, resource limits and no unwanted listeners.

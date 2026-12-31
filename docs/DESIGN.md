@@ -5,6 +5,11 @@ LXC, using `deploy/install.yml` and separate `deploy/activate.yml`. It installs
 disabled, checks existing path/account safety and preserves configuration/state.
 Source installation does not provision a host or activate monitoring.
 
+The [one-command ZIP](HOSTING.md) packages these plays with reviewed source
+and a fixed public-only profile. A local wizard performs explicit checks,
+requires recipient confirmations, then verifies a scheduled cycle after
+activation. No additional controller, agent or long-running installer is needed.
+
 The selected native provider is direct Telegram with a dedicated bot and an
 independent Healthchecks.io dead-man. This supersedes the earlier no-Telegram
 provider choice for this component; it does not reuse the home queue or bot.
@@ -31,7 +36,7 @@ its generic adapter details apply only to the legacy provider configuration.
 ## Intended placement
 
 Use an independently hosted **unprivileged Debian LXC**, initially sized at 1 vCPU,
-512 MiB RAM and 4–8 GiB local storage. This is a capacity estimate to verify, not a
+512 MiB RAM and 8 GiB local storage. This is a capacity estimate to verify, not a
 benchmark. The external host and its owner are deployment inputs. There is no
 Terraform state, Proxmox API credential, provider purchase, or
 live guest provisioning in this repository.
@@ -94,7 +99,8 @@ bounded nonnegative counts, `queue.ready=true`, and a configured queue-age ceili
 
 Negative checks run only after both same-cycle public readiness and freshness
 pass. They require verified TLS followed by the exact configured 4xx denial,
-post-TLS EOF, or post-TLS reset with **no HTTP response bytes**. Received HTTP
+post-TLS EOF, or post-TLS reset with **no HTTP response bytes**.
+The ZIP permits either zero-byte abort after the request is fully sent. Received HTTP
 bytes followed by truncation/abort are inconclusive, never expected denial.
 A successful TCP connect, TLS error, pre-TLS
 reset, DNS error or timeout never proves denial. Unexpected verified-TLS HTTP
@@ -167,6 +173,15 @@ matches `CREDENTIALS_DIRECTORY/config` plus the private copies' file safety and
 fixed token names. Those checks do not authenticate systemd as the credential
 issuer, so manual live execution is outside the unit's credential, sandbox,
 deadline and resource-control boundary.
+
+The observer accepts a service-owned owner-only credential file. Linux
+systemd can instead provide a root-owned file with a named-user read ACL.
+For a mode of 0440 the observer requires the exact ACL granting only root and
+this service UID read access, an empty owning-group entry, a read-only mask
+and no other access. This exception is confined to the expected unit's
+`/run/credentials` directory. A plain group-readable file fails. See
+[the validator](../observer/config.py), [systemd 252](https://github.com/systemd/systemd/blob/v252/src/core/execute.c#L2352-L2401)
+and [systemd 257](https://github.com/systemd/systemd/blob/v257/src/core/exec-credential.c#L295-L346).
 
 State is **service-owned 0600** under a service-owned 0700 local directory. This
 is a deliberate least-privilege choice: requiring a root-owned writable state

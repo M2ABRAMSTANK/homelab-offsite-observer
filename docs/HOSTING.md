@@ -193,8 +193,10 @@ a minute after a scheduled restart or reboot, then run
 /usr/bin/python3 -I -S -B /root/Observer.zip status
 ```
 
-Status reads the local marker, active config, timer and a recent service result
-from the current boot. It does not contact a provider. Record the actual offsite
+Status checks the local marker, installed Python sources, base service and
+timer files, active config, timer state and a recent completed service result
+from the current boot. It does not audit every systemd override or contact a
+provider. Record the actual offsite
 vantage, UTC times, matching event IDs, observed email timing and reboot result
 privately. Coordinate a real stopped-observer and recovery drill, test notification
 path loss with isolated test credentials, and verify encrypted backup and
@@ -227,11 +229,14 @@ manually after interruption, power loss or any recovery warning.
 | Delivery | Check the specific provider test unit, bot/chat permissions, dedicated check, timing and email filtering. Do not mark delivery verified on API success alone. |
 | Activation or status | Check both `offsite-observer-acceptance.service` and `offsite-observer.service`, pending/drop counts and trusted time. Preserve failed state. Do not delete messages or reset counters to force a pass. |
 
-Rerunning setup with the identical ZIP after a clean disabled installation
-reuses the installed values and repeats the checks. It refuses an active timer,
-changed handoff, enabled configuration or unknown existing installation. For
-correcting existing credentials, updates, rollback, uninstall and revocation,
-use [manual deployment](DEPLOYMENT.md) and [operations](OPERATIONS.md).
+Rerun setup with the identical ZIP after a clean disabled installation.
+Choose `REUSE` to keep its credentials. To correct an input, update the three
+protected source files first if using file input, then choose `REPLACE`.
+Without a source directory, replacement asks for all three values again with
+echo off. Both paths repeat the checks. Setup refuses an active timer, changed
+handoff, enabled configuration or unknown existing installation.
+For changes to an active installation, rollback, uninstall and revocation
+see [manual deployment](DEPLOYMENT.md) and [operations](OPERATIONS.md).
 Do not send full journal or Ansible output to the owner or publish it.
 
 ## Build a handoff as the monitoring owner
