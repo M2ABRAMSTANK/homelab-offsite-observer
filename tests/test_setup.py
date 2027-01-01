@@ -385,6 +385,20 @@ class GuestWizard(unittest.TestCase):
         for secret in VALUES.values():
             self.assertNotIn(secret, str(command.call_args_list))
 
+    def test_timeout_stops_the_group_and_returns_only_fixed_operator_guidance(self):
+        private = '/run/fixture/private/provider.token'
+        with patch('subprocess.Popen') as spawn, patch.object(setup.os, 'killpg') as stop:
+            proc = spawn.return_value.__enter__.return_value
+            proc.communicate.side_effect = subprocess.TimeoutExpired(
+                ['play', private], 600, output=VALUES['provider_token'].encode())
+            with self.assertRaisesRegex(setup.Stop, 'Timed out after 600 seconds. Local Ansible') as issue:
+                setup.play(Path('/run/fixture'), 'install.yml', {'observer_provider_token_file': private})
+            stop.assert_called_once_with(proc.pid, setup.signal.SIGKILL)
+            self.assertTrue(spawn.call_args.kwargs['start_new_session'])
+            self.assertNotIn(private, str(issue.exception))
+            self.assertNotIn(VALUES['provider_token'], str(issue.exception))
+            self.assertTrue(issue.exception.__suppress_context__)
+
     def test_journal_requires_the_right_unit_a_fresh_timestamp_and_latest_result(self):
         def entry(unit, stamp, message):
             return json.dumps({'_SYSTEMD_UNIT': unit, '__MONOTONIC_TIMESTAMP': str(stamp), 'MESSAGE': message})

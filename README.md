@@ -21,10 +21,11 @@ Both paths work independently of the monitored site's notification queue.
    /usr/bin/python3 -I -S -B /root/Observer.zip setup
    ```
 
-3. After the sandbox check, enter the three existing notification values at hidden prompts or provide
-   [protected files](docs/HOSTING.md#use-existing-credentials). The installer
-   starts disabled. Confirm the public checks, test notifications with the
-   owner and explicitly activate the timer. Return only the `OBSERVER_OK` line.
+3. After the sandbox check, enter the three existing notification values at
+   hidden prompts or provide [protected files](docs/HOSTING.md#use-existing-credentials).
+   Monitoring starts disabled. Confirm the public checks, test notifications
+   with the owner and explicitly activate the timer. Return only the
+   `OBSERVER_OK` line.
 
 Read [Start here](START-HERE.md) for the short operator guide and
 [Hosting](docs/HOSTING.md) for the full sequence, network flows, recovery and

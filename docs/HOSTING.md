@@ -152,6 +152,16 @@ No extraction step or downloaded bootstrap script is needed. Running the
 verified ZIP without an action prints the destinations and hash offline.
 Running any ZIP, including its inspection action, executes its entry point.
 
+The owner's one-line command may first feed the independently authenticated
+digest and the exact path `/root/Observer.zip` to `/usr/bin/sha256sum --check -`.
+Check that it uses `&&` to start the same Python command above only on a
+match. Review any command before pasting it. No credential belongs in it.
+
+During package installation and the local Ansible plays the console can
+stay quiet for several minutes. Setup suppresses raw command output to
+protect local details. Let it finish. If it stops, use the
+[recovery guide](#recover-or-stop) before retrying.
+
 | Prompt | What happens if you consent |
 |---|---|
 | `INSTALL` | Test guest isolation with a public sample. Then validate credentials, refresh the package index and install Debian's Ansible, Python APT bindings, CA certificates, D-Bus and systemd prerequisites. Run the local install play and network-free sandbox, clock, state and credential preflight. |
@@ -250,7 +260,7 @@ manually after interruption, power loss or any recovery warning.
 |---|---|
 | Before install | Verify guest identity, mapping, file permissions, private console and the three correct inputs. Check APT sources and free space. |
 | Temporary sandbox check | Inspect `journalctl -b -u offsite-observer-sandbox-check.service` locally. Confirm a supported, patched host and guest can create systemd credentials and restricted service namespaces with nesting off. Leave the guest disabled if this fails. |
-| Install or preflight | Inspect `systemctl status offsite-observer-preflight.service`, guest clock, D-Bus, credential access and unit sandbox. For a partial unmarked install, inspect first. Restore the fresh guest or follow the manual guide. |
+| Install or preflight | Check guest capacity, clock, D-Bus, credential access and the unit sandbox. If present, inspect `systemctl status offsite-observer-preflight.service`. A timeout can leave files or packages behind. For a partial install without `/etc/offsite-observer/handoff.sha256`, preserve evidence and restore the clean guest or follow the manual guide. Never create the marker yourself. |
 | Public check | Inspect `journalctl -b -u offsite-observer-public-test.service -n 12` locally. Check public DNS, certificates, nonce freshness, clock and edge access rules with the owner. |
 | Delivery | Check the specific provider test unit, bot/chat permissions, dedicated check, timing and email filtering. Do not mark delivery verified on API success alone. |
 | Activation or status | Check both `offsite-observer-acceptance.service` and `offsite-observer.service`, pending/drop counts and trusted time. Preserve failed state. Do not delete messages or reset counters to force a pass. |

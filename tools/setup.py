@@ -58,13 +58,16 @@ def command(argv, message, *, cwd='/', env=ENV, timeout=40, output=False):
                           stderr=subprocess.DEVNULL, start_new_session=True) as proc:
         try:
             data, _ = proc.communicate(timeout=timeout)
-        except BaseException:
+        except BaseException as error:
             # An interrupted play must not leave a child enabling the timer
             # after the parent has already attempted to roll activation back.
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            if isinstance(error, subprocess.TimeoutExpired):
+                # TimeoutExpired can contain the entire command and its output.
+                raise Stop(f'Timed out after {timeout} seconds. {message}') from None
             raise
         require(proc.returncode == 0, message)
     if output:
