@@ -83,6 +83,11 @@ Run `make check` and `make demo` in the checkout with Python and OpenSSL.
   Disable unwanted template listeners according to your own policy. This ZIP
   does not configure a firewall, add SSH access, enroll Tailscale, provision
   a guest, change DNS or modify the Proxmox host.
+- Start with a patched guest. Setup uses the guest's approved package sources,
+  refreshes the APT index and installs missing prerequisites and dependencies.
+  It asks APT to refuse removals and [skip upgrades of already installed
+  packages named on the command line](https://manpages.debian.org/trixie/apt/apt-get.8.en.html).
+  Keep OS security updates under your normal maintenance policy.
 - Allow normal guest DNS and trusted Debian package repositories. Allow outbound
   HTTPS on TCP 443 to the two reviewed public names, `api.telegram.org` and
   `hc-ping.com`. Use an independent resolver with a public view and no home
@@ -140,7 +145,7 @@ Running any ZIP, including its inspection action, executes its entry point.
 |---|---|
 | `INSTALL` | Validate credentials, refresh the guest package index and install Debian's Ansible, Python APT bindings, CA certificates, D-Bus and systemd prerequisites. Run the local install play and network-free sandbox, clock, state and credential preflight. |
 | `CHECK` | From the service sandbox, test readiness, a fresh nonce and two expected denials. A failed or ambiguous result stops here. |
-| `TEST` | Send a Telegram test incident and recovery. Confirm matching event IDs with the owner. Then ping Healthchecks and wait at least 120 seconds without pinging. |
+| `TEST` | Send a Telegram test incident and recovery, [spaced for one chat](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this). Confirm matching event IDs with the owner. Then ping Healthchecks and wait at least 120 seconds without pinging. |
 | Receipt prompts | Wait for a new missed-heartbeat email, then recovery. Test an explicit failure ping and its recovery separately. Confirm each with the owner. The installer spaces pings to respect [provider limits](https://healthchecks.io/docs/http_api/). |
 | `ACTIVATE` | Enable the two configuration flags, run preflight and a strict live acceptance cycle, then enable the timer and wait for a healthy scheduled result. |
 

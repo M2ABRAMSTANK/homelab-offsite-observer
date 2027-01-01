@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import tempfile
 import unittest
@@ -161,6 +162,101 @@ class GuestWizard(unittest.TestCase):
             drill.assert_not_called()
             activate.assert_not_called()
 
+    def test_first_install_through_status_with_synthetic_guest_and_receipts(self):
+        """Exercise the actual file staging, validators and gates. Model the OS and providers."""
+        sources = {name: (Path(__file__).resolve().parents[1] / name).read_bytes() for name in bundle.FILES}
+        steps = []
+        active = False
+        latest = {}
+
+        def play(root, name, inputs):
+            nonlocal active
+            steps.append(name)
+            self.assertFalse(active)
+            if name == 'activate.yml':
+                self.assertEqual(inputs, {'observer_activate': True})
+                self.assertTrue(setup.deployment_check.validate(setup.ETC, activation=True)['enabled'])
+                latest[setup.ACCEPTANCE] = latest[setup.WORKER] = HEALTHY
+                active = True
+                return
+            self.assertEqual(name, 'install.yml')
+            self.assertEqual(set(Path(p).parent for p in inputs.values()), {root / 'private'})
+            self.assertEqual(len(inputs), 4)
+            self.assertEqual(json.loads((root / 'private/config.json').read_bytes()), bundle.configuration(SITE))
+            for filename, data in sources.items():
+                self.assertEqual((root / filename).read_bytes(), data)
+            shutil.copytree(root / 'private', setup.ETC)
+            shutil.copytree(root / 'observer', setup.APP / 'observer')
+            (setup.APP / 'tools').mkdir()
+            for helper in ('guest_check.py', 'deployment_check.py'):
+                shutil.copyfile(root / 'tools' / helper, setup.APP / 'tools' / helper)
+            for unit in (setup.WORKER, setup.TIMER):
+                shutil.copyfile(root / 'systemd' / unit, setup.UNITS / unit)
+
+        def systemctl(action, *args, **kwargs):
+            if action == 'list-units':
+                return ''
+            if action == 'list-unit-files':
+                return (setup.TIMER + ' disabled') if setup.ETC.exists() else ''
+            if action == 'show':
+                if args[-1] == setup.WORKER:
+                    return 'ActiveState=inactive\nResult=success\nExecMainStartTimestampMonotonic=1\n'
+                self.assertEqual(args[-1], setup.TIMER)
+                return 'LoadState=loaded\n' + ('ActiveState=active\nUnitFileState=enabled' if active
+                                                else 'ActiveState=inactive\nUnitFileState=disabled')
+            self.assertEqual(action, 'start')
+            self.assertFalse(active)
+            unit = args[0]
+            if unit.endswith('-preflight.service'):
+                latest[unit] = {'preflight_valid': True}
+            elif unit.endswith('-public-test.service'):
+                latest[unit] = {'wan_edge': True, 'edge_exposure': True}
+            else:
+                event = unit.split('@')[1].split('.')[0]
+                steps.append(event)
+                latest[unit] = {'action': event, 'transport_accepted': True,
+                                'event_id': ('a' if event == 'incident' else 'b') * 32}
+
+        def command(argv, *args, **kwargs):
+            self.assertEqual(argv[0], '/usr/bin/journalctl')
+            if argv[-1] == '--sync':
+                return
+            return json.dumps({'MESSAGE': json.dumps(latest[argv[-1]]), '_SYSTEMD_UNIT': argv[-1],
+                               '__MONOTONIC_TIMESTAMP': str(setup.time.monotonic_ns() // 1000)})
+
+        read = setup.config.secure_file
+        safe = setup.guest_check.protected
+        replies = 'INSTALL CHECK TEST RECEIVED DOWN UP FAILED RESTORED ACTIVATE'.split()
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            with patch.multiple(setup, ETC=base / 'etc', APP=base / 'app', UNITS=base / 'units',
+                                PRIVATE=base / 'private', STATE=base / 'state', play=play,
+                                command=command, systemctl=systemctl, setup_lock=nullcontext,
+                                TemporaryDirectory=lambda **kw: tempfile.TemporaryDirectory(dir=folder)), \
+                    patch.object(setup.guest_check, 'paths'), \
+                    patch.object(setup.guest_check, 'protected', lambda p, **kw: safe(p, uid=os.getuid(), **kw)), \
+                    patch.object(setup.config, 'secure_file', lambda p, **kw: read(p)), \
+                    patch.object(setup.sys.stdin, 'isatty', return_value=True), \
+                    patch.object(setup.sys.stdout, 'isatty', return_value=True), \
+                    patch('getpass.getpass', side_effect=list(VALUES.values())), \
+                    patch.object(setup, 'bootstrap') as bootstrap, patch.object(setup, 'wait_until'), \
+                    patch('builtins.input', side_effect=replies) as answer:
+                setup.UNITS.mkdir()
+                setup.setup(sources, SITE, 'd' * 64)
+                self.assertTrue(active)
+                bootstrap.assert_called_once()
+                self.assertEqual(answer.call_count, len(replies))
+                self.assertEqual(steps, ['install.yml', 'incident', 'recovery', 'heartbeat', 'heartbeat',
+                                         'failure', 'heartbeat', 'activate.yml'])
+                self.assertEqual(setup.secrets_from(setup.ETC), VALUES)
+                self.assertEqual({p.name for p in base.iterdir()}, {'etc', 'app', 'units'})
+                setup.status(SITE, 'd' * 64, sources)
+                with self.assertRaises(setup.Stop):
+                    setup.status(SITE, 'e' * 64, sources)
+                active = False
+                with self.assertRaises(setup.Stop):
+                    setup.status(SITE, 'd' * 64, sources)
+
     def test_each_drill_receipt_is_required_and_pings_are_spaced(self):
         prompts = ['TEST', 'RECEIVED', 'DOWN', 'UP', 'FAILED', 'RESTORED']
         actions = ['incident', 'recovery', 'heartbeat', 'heartbeat', 'failure', 'heartbeat']
@@ -170,7 +266,7 @@ class GuestWizard(unittest.TestCase):
                     patch.object(setup, 'wait_until') as wait, patch.object(setup.time, 'monotonic', return_value=5):
                 if count == len(prompts):
                     setup.drill()
-                    self.assertEqual([args.args[0] for args in wait.call_args_list], [125, 66])
+                    self.assertEqual([args.args[0] for args in wait.call_args_list], [6.1, 125, 66])
                 else:
                     with self.assertRaises(setup.Stop):
                         setup.drill()
@@ -185,6 +281,35 @@ class GuestWizard(unittest.TestCase):
         with patch('builtins.input', return_value='TEST'), \
                 patch.object(setup, 'provider_test', return_value='a' * 32), self.assertRaises(setup.Stop):
             setup.drill()
+
+    def test_bad_credential_stops_before_package_changes_and_redacts_input(self):
+        with patch.object(setup.sys.stdin, 'isatty', return_value=True), \
+                patch.object(setup.sys.stdout, 'isatty', return_value=True), \
+                patch.object(setup, 'setup_lock', return_value=nullcontext()), \
+                patch.object(setup, 'check_inputs', return_value=None), \
+                patch.object(setup, 'collect_secrets', side_effect=ValueError(VALUES['provider_token'])), \
+                patch.object(setup, 'bootstrap') as apt, patch('builtins.input', return_value='INSTALL'):
+            with self.assertRaisesRegex(setup.Stop, 'protected credentials') as error:
+                setup.setup({}, SITE, 'digest')
+            self.assertNotIn(VALUES['provider_token'], str(error.exception))
+            apt.assert_not_called()
+
+    def test_guest_prerequisites_only_and_no_credential_values_in_play_arguments(self):
+        inputs = {'observer_provider_token_file': '/run/fixture/private/provider.token'}
+        with patch.object(setup, 'command') as command:
+            setup.bootstrap()
+            setup.play(Path('/run/fixture'), 'install.yml', inputs)
+        index, install, play = command.call_args_list
+        self.assertEqual(index.args[0], ['/usr/bin/apt-get', 'update', '--error-on=any'])
+        self.assertEqual(install.args[0], ['/usr/bin/apt-get', '-y', '--no-remove', '--no-upgrade',
+                                           '--no-install-recommends', 'install', 'ansible-core',
+                                           'python3-apt', 'ca-certificates', 'dbus', 'systemd'])
+        self.assertEqual(play.args[0][:-1], ['/usr/bin/ansible-playbook', '-i', 'deploy/inventory.local.yml',
+                                               'deploy/install.yml', '-e'])
+        self.assertEqual(json.loads(play.args[0][-1]), inputs)
+        self.assertNotIn('SSH_AUTH_SOCK', play.kwargs['env'])
+        for secret in VALUES.values():
+            self.assertNotIn(secret, str(command.call_args_list))
 
     def test_journal_requires_the_right_unit_a_fresh_timestamp_and_latest_result(self):
         def entry(unit, stamp, message):

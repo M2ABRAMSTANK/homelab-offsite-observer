@@ -10,7 +10,12 @@ recipient identifiers. They need no production services.
   sample ZIP as the original checkout. A byte comparison matched and
   appending data caused the verifier to refuse it. The isolated ZIP
   application printed the same digest on Python 3.11 through 3.15 on macOS.
-- The local suite includes duplicate JSON keys, invalid or extra site fields,
+- All 102 offline tests passed on macOS with Python 3.11, 3.12, 3.13, 3.14
+  and 3.15. One test walks the wizard through hidden entry, installation,
+  the four public checks, provider drills, activation and a later status
+  check. It stages real files and validates them, with simulated guest
+  commands, waits, journals and provider confirmations.
+- The suite includes duplicate JSON keys, invalid or extra site fields,
   unexpected archive members, hidden-input refusal, wrong or missing receipt
   confirmations, failed activation rollback and evidence from an earlier run.
   It also checks public DNS answer filtering, both permitted zero-byte
@@ -39,7 +44,7 @@ contacted or configured during this source task.
 | Debian 12 and Debian 13 Python suites | Pass | Disposable containers, network disabled; public source mounted read-only |
 | Both example configurations (`make demo`) | Zero requests, zero state writes | Native and legacy configuration validation |
 | All three Ansible playbook syntax checks | Pass | Installed controller Ansible; canary group absent in observer-only example inventory is expected |
-| Debian 12 and 13 installer fixtures | Eight checks pass on each | Real Debian Ansible/users/filesystem, **simulated systemd** and fixture-only replacement of guest-platform probe |
+| Debian 12 and 13 installer fixtures | Eight checks pass on each | Real Ansible, Debian users and files, **simulated systemd** and fixture-only replacement of the guest-platform probe |
 | Every generated observer unit | `systemd-analyze verify` passes on Debian 12 and 13 | Unit syntax/dependencies, not sandbox execution |
 | Security regressions against base `a8b1fd1` | 43-test run fails with 17 assertions and 3 errors | Red proof for imported framing/state fixes; candidate passes |
 | Independent security review | No remaining concrete blocker found after fixes | Read-only source review, 13 independently repeated pure checks, mocked provider failure/recovery reproduction |

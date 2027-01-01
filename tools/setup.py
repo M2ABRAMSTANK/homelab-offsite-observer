@@ -145,6 +145,7 @@ def drill():
     confirm('TEST', 'With the monitoring owner ready, send two Telegram tests and exercise '
             'Healthchecks email on a dedicated 60 s period / 60 s grace check. Allow several minutes.')
     incident = provider_test('incident')
+    wait_until(time.monotonic() + 1.1, 'Spacing the two messages to the same Telegram chat.')
     recovery = provider_test('recovery')
     require(incident != recovery, 'Expected two distinct Telegram events.')
     confirm('RECEIVED', 'Has the owner confirmed both Telegram messages and matching IDs in order?')
@@ -227,7 +228,7 @@ def bootstrap():
     print('Installing guest prerequisites from configured Debian repositories.', flush=True)
     command(['/usr/bin/apt-get', 'update', '--error-on=any'],
             'Package index update failed. Check the guest repositories and DNS.', timeout=300)
-    command(['/usr/bin/apt-get', '-y', '--no-remove', '--no-install-recommends', 'install',
+    command(['/usr/bin/apt-get', '-y', '--no-remove', '--no-upgrade', '--no-install-recommends', 'install',
              'ansible-core', 'python3-apt', 'ca-certificates', 'dbus', 'systemd'],
             'Package installation failed. Check guest package health.', timeout=600)
 
@@ -370,7 +371,13 @@ def setup(files, site, digest):
     confirm('INSTALL', 'Dedicated unprivileged LXC with approved public targets? Install Debian packages, '
             'the local service and its protected credentials with monitoring off?')
     with setup_lock():
-        values = select_secrets(check_inputs(site, digest))
+        existing = check_inputs(site, digest)
+        try:
+            values = select_secrets(existing)
+        except (OSError, ValueError, getpass.GetPassWarning):
+            raise Stop('Could not read valid hidden or protected credentials. Check the private console, '
+                       'file permissions, dedicated bot token, numeric chat ID and check UUID. '
+                       'No package or service changes were made.') from None
         bootstrap()
         with TemporaryDirectory(prefix='offsite-setup-', dir='/run') as directory:
             root = Path(directory)
