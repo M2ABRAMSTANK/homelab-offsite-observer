@@ -100,12 +100,19 @@ def archive(files, revision, site):
     return result
 
 
-def read_archive(path):
+class DigestMismatch(ValueError):
+    """The received bytes differ from the independently authenticated digest."""
+
+
+def read_archive(path, *, expected_digest=None):
     """Use one bounded snapshot for inspection and the setup source copy."""
     with Path(path).open('rb') as stream:
         raw = stream.read(LIMIT + 1)
     if len(raw) > LIMIT:
         raise ValueError('archive too large')
+    digest = sha256(raw).hexdigest()
+    if expected_digest is not None and digest != expected_digest.lower():
+        raise DigestMismatch('unexpected ZIP digest')
     with ZipFile(io.BytesIO(raw)) as z:
         entries = z.infolist()
         expected = set(FILES) | {'SOURCE.txt', 'site.json'}
@@ -118,4 +125,4 @@ def read_archive(path):
         files = {name: z.read(name) for name in FILES}
     if archive(files, revision, site) != raw:
         raise ValueError('noncanonical archive')
-    return files, revision, site, sha256(raw).hexdigest()
+    return files, revision, site, digest

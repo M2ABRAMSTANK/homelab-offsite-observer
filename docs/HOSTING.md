@@ -24,20 +24,25 @@ git rev-parse HEAD
 Stop if any command failed or the displayed commit differs. Inspect the
 checkout first. The following command runs the verifier from the
 reviewed checkout. It neither imports nor extracts the ZIP. Run it from that
-checkout, with the ZIP one directory above it.
+checkout, with the ZIP one directory above it. At this second prompt, paste
+the SHA-256 authenticated with the owner. Never take it from the received ZIP.
 
 ```sh
-python3 -I -S -B tools/pack.py verify ../Observer.zip
+printf 'Expected ZIP SHA-256 > '
+read -r digest
+python3 -I -S -B tools/pack.py verify --sha256 "$digest" ../Observer.zip
 ```
 
 Require exit 0, `MATCH`, the expected commit, the expected SHA-256 and the
 exact two authorized hostnames. Stop on any difference, even if the package's
-own inspection looks sensible. The verifier rebuilds the uncompressed archive
-byte for byte. It compares every bundled source file to its Git blob and
+own inspection looks sensible. The verifier checks the required SHA-256 before
+parsing the ZIP. It rebuilds the uncompressed archive byte for byte,
+compares every bundled source file to its Git blob and
 rejects extra members, duplicates, path changes, appended data, changed modes
 and altered source. It **cannot decide who owns the supplied DNS names**. A
-validly rebuilt package with different names has a different hash. Use a
-trusted channel for that comparison. A ZIP on its own is unsigned.
+validly rebuilt package with different names fails the original hash check.
+Anyone who can replace both the file and the expected hash can change the
+destinations. Use a trusted channel. A ZIP on its own is unsigned.
 
 The only sender-specific input is `site.json`, two distinct lowercase sibling
 DNS names. `SOURCE.txt` records the commit. The [allowlist, profile and archive
@@ -256,10 +261,13 @@ only the two real public names. This illustrative shape is for review only.
 
 From the checkout run the following with your own private paths. The builder
 creates a new mode-`0600` file and refuses to overwrite an existing one.
+At the verification prompt enter the digest printed by the trusted builder.
 
 ```sh
 python3 -I -S -B tools/pack.py build --site ../private/site.json ../private/Observer.zip
-python3 -I -S -B tools/pack.py verify ../private/Observer.zip
+printf 'Builder ZIP SHA-256 > '
+read -r digest
+python3 -I -S -B tools/pack.py verify --sha256 "$digest" ../private/Observer.zip
 ```
 
 Share only the ZIP privately with the designated operator. Authenticate the

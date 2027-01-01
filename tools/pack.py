@@ -41,10 +41,12 @@ def build(path, site_path):
     return site, revision, sha256(raw).hexdigest()
 
 
-def verify(path):
+def verify(path, expected_digest):
     # No imports or extraction from the ZIP. Trust the reviewed checkout ONLY.
+    if not isinstance(expected_digest, str) or len(expected_digest) != 64:
+        raise bundle.DigestMismatch('expected the full SHA-256')
+    received, stated, site, digest = bundle.read_archive(path, expected_digest=expected_digest)
     files, revision = source()
-    received, stated, site, digest = bundle.read_archive(path)
     if stated != revision or files != received:
         raise ValueError('archive differs from HEAD')
     return site, revision, digest
@@ -56,18 +58,23 @@ def main(argv=None):
     create = sub.add_parser('build')
     create.add_argument('--site', type=Path, required=True)
     create.add_argument('zip', type=Path)
-    sub.add_parser('verify').add_argument('zip', type=Path)
+    compare = sub.add_parser('verify', allow_abbrev=False)
+    compare.add_argument('--sha256', required=True, help='full ZIP hash authenticated with the owner')
+    compare.add_argument('zip', type=Path)
     args = parser.parse_args(argv)
     try:
         if args.action == 'build':
             site, revision, digest = build(args.zip, args.site)
             print('Built from the committed allowlist. Keep the ZIP private.')
         else:
-            site, revision, digest = verify(args.zip)
-            print('MATCH. Every source byte matches this checkout at HEAD.')
+            site, revision, digest = verify(args.zip, args.sha256)
+            print('MATCH. The ZIP matches the supplied SHA-256 and every source byte matches HEAD.')
         print('SHA-256', digest)
         bundle.describe(site, revision)
         return 0
+    except bundle.DigestMismatch:
+        print('STOP. ZIP SHA-256 mismatch. Confirm the full hash with the owner independently.', file=sys.stderr)
+        return 2
     except (ValueError, OSError, BadZipFile, subprocess.SubprocessError, RecursionError, RuntimeError):
         print('STOP. Check the site format, ZIP, output path and reviewed Git revision.', file=sys.stderr)
         return 2

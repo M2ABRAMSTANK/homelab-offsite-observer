@@ -105,7 +105,8 @@ class PackageTests(unittest.TestCase):
         site.write_bytes(bundle.encode(SITE))
         output = self.root / 'new.zip'
         with patch.object(pack, 'source', return_value=(self.sources, REVISION)):
-            self.assertEqual(pack.build(output, site), pack.verify(output))
+            result = pack.build(output, site)
+            self.assertEqual(result, pack.verify(output, result[2]))
             self.assertEqual(output.read_bytes(), self.raw)
             self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
             with self.assertRaises(FileExistsError):
@@ -123,14 +124,30 @@ class PackageTests(unittest.TestCase):
             self.path.write_bytes(body)
             with patch.object(pack, 'source', return_value=(self.sources, REVISION)), \
                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as error:
-                self.assertEqual(pack.main(['verify', str(self.path)]), 2)
+                self.assertEqual(pack.main(['verify', '--sha256', sha256(body).hexdigest(), str(self.path)]), 2)
                 self.assertIn('STOP', error.getvalue())
+
+    def test_owner_digest_is_mandatory_and_binds_both_site_names(self):
+        expected = sha256(self.raw).hexdigest()
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as failure:
+            pack.main(['verify', str(self.path)])
+        self.assertEqual(failure.exception.code, 2)
+        with patch.object(pack, 'source', return_value=(self.sources, REVISION)), \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(pack.main(['verify', '--sha256', expected.upper(), str(self.path)]), 0)
+            self.assertIn('MATCH.', output.getvalue())
         other = dict(SITE, gateway='different.example.org')
         self.path.write_bytes(bundle.archive(self.sources, REVISION, other))
-        with patch.object(pack, 'source', return_value=(self.sources, REVISION)):
-            names, revision, digest = pack.verify(self.path)
-            self.assertEqual(names, other)
-            self.assertNotEqual(digest, sha256(self.raw).hexdigest())
+        # Reject a substituted profile before parsing the ZIP or running Git.
+        with patch.object(bundle, 'ZipFile', side_effect=AssertionError('opened untrusted archive')), \
+                patch.object(pack, 'source', side_effect=AssertionError('read source')):
+            for bad in (None, '', expected[:63], 'x' * 64, expected + ' ', expected):
+                with self.subTest(bad=bad), self.assertRaises(bundle.DigestMismatch):
+                    pack.verify(self.path, bad)
+            with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as error:
+                self.assertEqual(pack.main(['verify', '--sha256', expected, str(self.path)]), 2)
+                self.assertIn('SHA-256 mismatch', error.getvalue())
+                self.assertEqual(output.getvalue(), '')
 
     def test_reject_noncanonical_metadata_duplicates_extras_and_corruption(self):
         cases = [b'prefix' + self.raw, self.raw + b'trailer', self.raw[:-20], b'X' * (bundle.LIMIT + 1)]

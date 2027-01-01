@@ -6,15 +6,19 @@ Use the [hosting guide](HOSTING.md) for an independent review. The package
 contains no credentials. The public tests use synthetic names, tokens and
 recipient identifiers. They need no production services.
 
-- A fresh checkout of the public mirror at `c417925` rebuilt the same
+- Fresh checkouts of the public mirror at `c417925` and `8858a49` each rebuilt the same
   sample ZIP as the original checkout. A byte comparison matched and
   appending data caused the verifier to refuse it. The isolated ZIP
   application printed the same digest on Python 3.11 through 3.15 on macOS.
-- All 102 offline tests passed on macOS with Python 3.11, 3.12, 3.13, 3.14
+- All 103 offline tests passed on macOS with Python 3.11, 3.12, 3.13, 3.14
   and 3.15. One test walks the wizard through hidden entry, installation,
   the four public checks, provider drills, activation and a later status
   check. It stages real files and validates them, with simulated guest
   commands, waits, journals and provider confirmations.
+- The verifier requires an independently supplied SHA-256. Even a correctly
+  rebuilt ZIP with different DNS names fails against the original digest
+  before the verifier parses any ZIP entries. Tests also check that providing
+  a matching hash for altered source does not bypass the Git comparison.
 - The suite includes duplicate JSON keys, invalid or extra site fields,
   unexpected archive members, hidden-input refusal, wrong or missing receipt
   confirmations, failed activation rollback and evidence from an earlier run.

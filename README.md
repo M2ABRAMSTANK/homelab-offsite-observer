@@ -11,7 +11,7 @@ Both paths work independently of the monitored site's notification queue.
 1. **Review before running.** Get the expected commit and ZIP SHA-256 from
    the monitoring owner over a trusted channel. Follow the
    [independent verification steps and reviewer checklist](docs/HOSTING.md#verify-the-zip).
-   The verifier in the reviewed checkout compares every source byte without
+   The verifier requires that hash and compares every source byte without
    executing code from the ZIP. Check the two supplied DNS names too.
 2. [Prepare a dedicated unprivileged Debian 12 or 13 systemd LXC](docs/HOSTING.md#prepare-the-guest)
    and copy the verified ZIP to `/root/Observer.zip` inside it. Run the
