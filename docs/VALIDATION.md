@@ -1,5 +1,75 @@
 # Validation evidence
 
+## Unprivileged LXC rehearsal, 2027-01-01 UTC
+
+The ZIP supports an unprivileged Debian systemd LXC with **nesting off**.
+Host policy matters. In one disconnected Debian 13 lab, the stock LXC
+profile blocked systemd credential mounts and guest D-Bus did not become
+ready. Do not enable nesting or relax confinement to work around a failure.
+The installer now uses a transient service to read a harmless credential
+before taking any notification inputs or running APT.
+
+The second lab used Debian 13, the signed Proxmox `lxc-pve` package
+`7.0.0-3`, a generated AppArmor profile in enforce mode, and unprivileged
+UID and GID maps with guest root mapped to 100000. The outer system was a
+disconnected test machine running a Debian kernel. The container had only
+loopback. This exercises real LXC and systemd without certifying a specific
+Proxmox installation, template or host kernel.
+
+The rehearsals exposed two issues that the earlier mocks missed.
+
+- A fresh guest can return a nonzero status for a timer glob with no
+  matches in [systemd 257](https://github.com/systemd/systemd/blob/v257/src/systemctl/systemctl-list-unit-files.c#L227-L237).
+  Setup checks the full unit file list and still rejects a manager error,
+  an empty inventory or an unexpected observer timer.
+- A test of the persisted timestamp limit could cross its own boundary
+  during slow writes. It now uses the same reference time for both sides
+  of that comparison. Runtime limits are unchanged.
+
+### What passed
+
+At `cac7c0838f375d1a320fa778adadde0f346e4bdd`, all 109 offline tests passed
+inside the container and on macOS with Python 3.11 through 3.15. Both
+examples made zero network requests and state writes. All three Ansible
+plays passed syntax checks.
+
+The same revision produced the 37-member rehearsal ZIP using the
+[example site](HOSTING.md#build-a-handoff-as-the-monitoring-owner).
+All 35 source members matched their Git blobs. The remaining two
+members were the commit and synthetic site. The guest ran the verified
+ZIP through a private terminal with scripted replies and disposable
+root-only input files. No real site, provider or recipient was involved.
+
+- The actual guest installed packages from a signed local Debian mirror,
+  ran the localhost Ansible plays and the systemd service preflight, and
+  kept monitoring disabled until explicit activation.
+- A local TLS simulator answered health and nonce requests, closed both
+  metrics connections after TLS and simulated Telegram and Healthchecks.
+  The wizard produced distinct event IDs, waited through the heartbeat
+  drill and required confirmation at each step.
+- Strict acceptance, a scheduled cycle and local status passed. The
+  synthetic credential values were absent from the captured dialogue,
+  observer journal and state. The private setup directory was gone.
+- After stopping and starting the container, the guest boot ID changed.
+  Its timer was active and enabled, and status returned a fresh healthy
+  report. Disabling the timer then caused status to fail as intended.
+
+### Limits of the rehearsal
+
+One cross-architecture trial reached the ten-minute play limit before
+unit installation. The timer stayed off. A separate diagnostic play
+completed, and the successful fresh rehearsal used a
+[virtual clock driven by guest instructions](https://www.qemu.org/docs/master/system/invocation.html)
+to keep emulation overhead out of guest deadlines. The application
+timeouts were unchanged. The rehearsal establishes behavior only.
+
+The test kernel also logged denied namespace and mount attempts. The
+observer ran with the profile enforced. This does not establish that
+every systemd setting is effective on every host. Check the actual host,
+guest and network controls. Public reachability, receipt by a human,
+real delivery timing, backup and restore still require
+[field acceptance](#required-field-acceptance).
+
 ## One-command handoff, 2026-12-31
 
 Use the [hosting guide](HOSTING.md) for an independent review. The package

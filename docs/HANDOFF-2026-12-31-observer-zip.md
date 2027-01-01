@@ -21,7 +21,10 @@ prove recipient delivery or change a parent repository's pinned revision.
 
 1. Recheck the reviewed commit and the two authorized names with the owner.
    Confirm the schedule and independent email integration, then provision
-   the dedicated unprivileged guest with the hosting operator's approval.
+   the dedicated unprivileged systemd LXC with nesting off and the hosting
+   operator's approval. Keep monitoring disabled if the temporary sandbox
+   check with a non-secret credential fails. Never relax confinement or
+   switch guest type to bypass it.
 2. Complete the live prompts together. Confirm Telegram incident and recovery
    IDs, a missed heartbeat and recovery, and an explicit failure and recovery.
    Require a healthy scheduled result and share only its reduced status line.

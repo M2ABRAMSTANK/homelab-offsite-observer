@@ -175,6 +175,23 @@ continuing. An installation can remain disabled indefinitely. Provider tests
 are real messages and can leave the external check down while monitoring is off.
 A response from the API alone cannot prove that a person received anything.
 
+### Optional checks while paused at CHECK
+
+Before authorizing the HTTPS probes, the operator can inspect the disabled
+installation from a second private console in the guest. These commands
+read local unit settings without starting the observer.
+
+```sh
+systemctl show offsite-observer.timer -p ActiveState -p UnitFileState
+systemctl show offsite-observer.service -p User -p Group -p NoNewPrivileges -p ProtectSystem
+```
+
+Expect an inactive, disabled timer, user and group `offsite-observer`,
+`NoNewPrivileges=yes` and `ProtectSystem=strict`. Keep results private.
+Stop on any mismatch. These settings describe what systemd requested.
+Review host confinement, actual network rules and any local overrides
+separately. A successful credential check cannot certify every restriction.
+
 ### What changes and what leaves
 
 Before reading new or existing credentials or running APT, setup uses

@@ -19,6 +19,9 @@ Reproduce `make test` and `make demo`. The suite exercises:
 - Deterministic ZIP layout, member and site restrictions, tamper refusal,
   isolated inspection, confirmation gates, failed activation and stale evidence.
 - Native public address checks and systemd credential ACL acceptance/refusal.
+- A non-secret guest probe before credential input, fresh and disabled
+  systemd timer inventories, and interrupted child cleanup without printing
+  arguments or captured output.
 - Freshness nonce mismatch, ±120-second boundaries, stale/naive timestamps,
   missing `no-store`, clock uncertainty, exact JSON/schema/types/count bounds.
 - Real verified TLS, untrusted CA/wrong hostname, pre-TLS failure, post-TLS EOF,
