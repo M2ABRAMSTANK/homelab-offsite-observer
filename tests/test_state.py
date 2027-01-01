@@ -181,7 +181,8 @@ class StateTests(unittest.TestCase):
                     body["events"][0][field] = value
                 path.write_text(json.dumps(body))
                 with self.assertRaises(ValueError):
-                    state.read(directory)
+                    # Exercise the exact one-second boundary even after slow disk I/O.
+                    state.read(directory, now=now)
 
     def test_persisted_short_clock_rollback_timestamps_are_accepted(self):
         now = time.time()
