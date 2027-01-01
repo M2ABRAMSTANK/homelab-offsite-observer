@@ -174,6 +174,31 @@ class GuestWizard(unittest.TestCase):
             with patch.object(setup, 'systemctl', side_effect=replies), self.assertRaises(setup.Stop):
                 setup.check_inputs(SITE, 'digest')
 
+    def test_fresh_guest_does_not_query_an_unmatched_timer_glob(self):
+        def inventory(action, *args, **options):
+            if action == 'list-units':
+                return ''
+            self.assertEqual(action, 'list-unit-files')
+            if any(not arg.startswith('--') for arg in args):
+                raise setup.Stop('No matching unit files on this guest')
+            self.assertIn('--full', args)
+            return 'basic.target  static  -\napt-daily.timer   enabled   enabled\n'
+
+        with patch.object(setup, 'systemctl', side_effect=inventory):
+            setup.ensure_quiet()
+
+    def test_timer_inventory_accepts_only_one_disabled_observer_or_none(self):
+        other = 'apt-daily.timer  enabled enabled\noffsite-observer.service static -\n'
+        disabled = setup.TIMER + '   disabled  enabled\n'
+        with patch.object(setup, 'systemctl', side_effect=['', other + disabled]):
+            setup.ensure_quiet()
+        for listing in ('', setup.Stop('manager error'), other + disabled * 2,
+                        other + disabled + 'offsite-observer-old.timer disabled -\n',
+                        other + setup.TIMER, other + setup.TIMER + ' masked enabled'):
+            with self.subTest(listing=listing), \
+                    patch.object(setup, 'systemctl', side_effect=['', listing]), self.assertRaises(setup.Stop):
+                setup.ensure_quiet()
+
     def test_only_identical_disabled_install_can_resume(self):
         with patch.object(setup, 'ensure_quiet'), patch('os.path.lexists', return_value=True), \
                 patch.object(setup.config, 'secure_file', return_value=b'other\n') as marker, \
@@ -241,7 +266,7 @@ class GuestWizard(unittest.TestCase):
             if action == 'list-units':
                 return ''
             if action == 'list-unit-files':
-                return (setup.TIMER + ' disabled') if setup.ETC.exists() else ''
+                return 'basic.target static -\n' + ((setup.TIMER + ' disabled') if setup.ETC.exists() else '')
             if action == 'show':
                 if args[-1] == setup.WORKER:
                     return 'ActiveState=inactive\nResult=success\nExecMainStartTimestampMonotonic=1\n'

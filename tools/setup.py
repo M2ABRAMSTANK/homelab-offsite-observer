@@ -121,10 +121,17 @@ def ensure_quiet():
     active = systemctl('list-units', '--state=active,activating,deactivating,reloading',
                        '--no-legend', '--plain', 'offsite-observer*.service', TIMER, output=True)
     require(not active.strip(), 'Observer already running. Use status. Setup will not stop an existing installation.')
-    enabled = systemctl('list-unit-files', '--no-legend', '--plain', 'offsite-observer*.timer', output=True)
-    if enabled.strip():
-        require(len(enabled.splitlines()) == 1 and enabled.split()[:2] == [TIMER, 'disabled'],
-                'Existing timer is not disabled. Review it before continuing.')
+    # systemd 257 returns an error for a glob with no matching unit files.
+    # Query the full inventory so absence on first install is unambiguous.
+    listing = systemctl('list-unit-files', '--no-legend', '--plain', '--full', output=True)
+    require(listing.strip(), 'No unit files returned. Check the guest systemd installation.')
+    timers = []
+    for row in listing.splitlines():
+        fields = row.split()
+        if fields and fields[0].startswith('offsite-observer') and fields[0].endswith('.timer'):
+            timers.append(fields[:2])
+    require(not timers or timers == [[TIMER, 'disabled']],
+            'Unexpected observer timer or timer not disabled. Review it before continuing.')
 
 
 def timer_state(running):
