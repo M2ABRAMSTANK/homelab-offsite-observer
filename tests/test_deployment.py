@@ -46,6 +46,19 @@ class DeploymentTests(unittest.TestCase):
                 patch('tools.guest_check.subprocess.run', return_value=SimpleNamespace(returncode=0, stdout=b'lxc\n')):
             platform()
 
+    def test_platform_refuses_visible_nesting_helpers(self):
+        from types import SimpleNamespace
+        for helper in ('/dev/.lxc/proc', '/dev/.lxc/sys'):
+            with self.subTest(helper=helper), patch('tools.guest_check.os.geteuid', return_value=0), \
+                    patch.object(Path, 'read_text', lambda p: 'ID=debian\nVERSION_ID=13\n'
+                                 if str(p) == '/etc/os-release' else '0 100000 65536\n'), \
+                    patch.object(Path, 'is_dir', return_value=True), \
+                    patch('os.path.lexists', side_effect=lambda path: str(path) == helper), \
+                    patch('tools.guest_check.subprocess.run',
+                          return_value=SimpleNamespace(returncode=0, stdout=b'lxc\n')):
+                with self.assertRaisesRegex(ValueError, 'nesting'):
+                    platform()
+
     def test_sandbox_preflight_works_before_activation_without_network(self):
         cfg = config.load(ROOT / 'config.example.json')
         self.assertFalse(cfg['enabled'])

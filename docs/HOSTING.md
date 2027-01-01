@@ -83,7 +83,13 @@ Run `make check` and `make demo` in the checkout with Python and OpenSSL.
   a synchronized host clock, 1 vCPU, 512 MiB RAM or more and 8 GiB local disk.
   Keep nesting, privileged mode, host bind mounts, device passthrough and TUN
   off. Verify these in Proxmox. Guest checks cover the OS, systemd, LXC,
-  user/group mappings and protected paths. They cannot prove the entire host policy.
+  user/group mappings and protected paths. The installer rejects visible
+  [LXC nesting helper mounts](https://manpages.debian.org/trixie/lxc/lxc.container.conf.5.en.html#APPARMOR_PROFILE).
+  Their absence cannot prove the entire host policy.
+- Confirm the console, systemd, D-Bus and guest clock work on that host.
+  The host kernel, container manager and security profile all affect systemd
+  isolation. A Debian version alone cannot establish compatibility. Keep
+  nesting off even when troubleshooting.
 - Use the console. Keep inbound access blocked except established replies.
   Disable unwanted template listeners according to your own policy. This ZIP
   does not configure a firewall, add SSH access, enroll Tailscale, provision
@@ -148,7 +154,7 @@ Running any ZIP, including its inspection action, executes its entry point.
 
 | Prompt | What happens if you consent |
 |---|---|
-| `INSTALL` | Validate credentials, refresh the guest package index and install Debian's Ansible, Python APT bindings, CA certificates, D-Bus and systemd prerequisites. Run the local install play and network-free sandbox, clock, state and credential preflight. |
+| `INSTALL` | Test guest isolation with a public sample. Then validate credentials, refresh the package index and install Debian's Ansible, Python APT bindings, CA certificates, D-Bus and systemd prerequisites. Run the local install play and network-free sandbox, clock, state and credential preflight. |
 | `CHECK` | From the service sandbox, test readiness, a fresh nonce and two expected denials. A failed or ambiguous result stops here. |
 | `TEST` | Send a Telegram test incident and recovery, [spaced for one chat](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this). Confirm matching event IDs with the owner. Then ping Healthchecks and wait at least 120 seconds without pinging. |
 | Receipt prompts | Wait for a new missed-heartbeat email, then recovery. Test an explicit failure ping and its recovery separately. Confirm each with the owner. The installer spaces pings to respect [provider limits](https://healthchecks.io/docs/http_api/). |
@@ -160,6 +166,15 @@ are real messages and can leave the external check down while monitoring is off.
 A response from the API alone cannot prove that a person received anything.
 
 ### What changes and what leaves
+
+Before reading new or existing credentials or running APT, setup uses
+[`systemd-run`](https://manpages.debian.org/trixie/systemd/systemd-run.1.en.html)
+to start one transient service as UID and GID 65534. It uses the observer's
+isolation settings to read a systemd credential containing only the public
+`/etc/debian_version` string. It must confirm the copy matches. The probe
+makes no requests, creates no observer state and installs no unit. The
+manager can retain local journal entries. The later installed preflight
+still has to pass under the actual service account.
 
 The installer runs as guest root, uses Debian packages and a fixed localhost
 Ansible inventory, creates the non-login `offsite-observer` user and group,
@@ -234,6 +249,7 @@ manually after interruption, power loss or any recovery warning.
 | Where it stopped | What to check privately |
 |---|---|
 | Before install | Verify guest identity, mapping, file permissions, private console and the three correct inputs. Check APT sources and free space. |
+| Temporary sandbox check | Inspect `journalctl -b -u offsite-observer-sandbox-check.service` locally. Confirm a supported, patched host and guest can create systemd credentials and restricted service namespaces with nesting off. Leave the guest disabled if this fails. |
 | Install or preflight | Inspect `systemctl status offsite-observer-preflight.service`, guest clock, D-Bus, credential access and unit sandbox. For a partial unmarked install, inspect first. Restore the fresh guest or follow the manual guide. |
 | Public check | Inspect `journalctl -b -u offsite-observer-public-test.service -n 12` locally. Check public DNS, certificates, nonce freshness, clock and edge access rules with the owner. |
 | Delivery | Check the specific provider test unit, bot/chat permissions, dedicated check, timing and email filtering. Do not mark delivery verified on API success alone. |

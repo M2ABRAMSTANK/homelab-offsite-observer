@@ -14,14 +14,14 @@ Both paths work independently of the monitored site's notification queue.
    The verifier requires that hash and compares every source byte without
    executing code from the ZIP. Check the two supplied DNS names too.
 2. [Prepare a dedicated unprivileged Debian 12 or 13 systemd LXC](docs/HOSTING.md#prepare-the-guest)
-   and copy the verified ZIP to `/root/Observer.zip` inside it. Run the
+   with nesting off. Copy the verified ZIP to `/root/Observer.zip` inside it. Run the
    following at the private **guest** root console. Never run it on Proxmox.
 
    ```sh
    /usr/bin/python3 -I -S -B /root/Observer.zip setup
    ```
 
-3. Enter the three existing notification values at hidden prompts or provide
+3. After the sandbox check, enter the three existing notification values at hidden prompts or provide
    [protected files](docs/HOSTING.md#use-existing-credentials). The installer
    starts disabled. Confirm the public checks, test notifications with the
    owner and explicitly activate the timer. Return only the `OBSERVER_OK` line.

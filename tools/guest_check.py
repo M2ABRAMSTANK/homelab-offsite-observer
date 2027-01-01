@@ -32,6 +32,10 @@ def platform():
     virt = subprocess.run(['systemd-detect-virt', '--container'], capture_output=True, timeout=5)
     if virt.returncode or virt.stdout.strip() != b'lxc' or not Path('/run/systemd/system').is_dir():
         raise ValueError('systemd LXC guest required')
+    # These helper mounts can be exposed by an LXC nesting profile. Their
+    # absence cannot prove host policy. The host operator must check it too.
+    if any(os.path.lexists(path) for path in ('/dev/.lxc/proc', '/dev/.lxc/sys')):
+        raise ValueError('nesting must be off')
     for name in ('uid_map', 'gid_map'):
         mappings = [list(map(int, line.split())) for line in (Path('/proc/self') / name).read_text().splitlines()]
         if (not any(start == 0 for start, _, _ in mappings)

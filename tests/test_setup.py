@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import call, patch
@@ -104,6 +105,48 @@ class GuestWizard(unittest.TestCase):
             self.assertEqual(setup.select_secrets(VALUES), VALUES)
             collect.assert_called_once()
 
+    def test_guest_isolation_check_uses_only_public_input_and_nonroot_service(self):
+        unit = 'systemd/' + setup.WORKER
+        data = (Path(__file__).resolve().parents[1] / unit).read_bytes()
+        with patch.object(setup, 'command', return_value='credential-readable\n') as command:
+            setup.sandbox_check({unit: data})
+            command.assert_called_once()
+            args = command.call_args.args[0]
+            self.assertEqual(args[0], '/usr/bin/systemd-run')
+            self.assertTrue({'--collect', '--pipe', '--wait', '--uid=65534', '--gid=65534',
+                             '--property=NoNewPrivileges=yes', '--property=ProtectSystem=strict',
+                             '--property=ProtectHome=yes', '--property=PrivateDevices=yes',
+                             '--property=SocketBindDeny=any', '--property=CapabilityBoundingSet='} <= set(args))
+            self.assertEqual([arg for arg in args if 'LoadCredential=' in arg],
+                             ['--property=LoadCredential=sample:/etc/debian_version'])
+            self.assertNotIn('/etc/offsite-observer', str(args))
+            self.assertNotIn('ExecStart=', str(args))
+            self.assertEqual(args[-6:-1], ['/usr/bin/python3', '-I', '-S', '-B', '-c'])
+            filters = [arg for arg in args if arg.startswith('--property=SystemCallFilter=')]
+            self.assertEqual(len(filters), 1)
+            self.assertIn(filters[0].removeprefix('--property=') + '\n', data.decode())
+            for malformed in (data.replace(b'ProtectSystem=strict\n', b''), data + b'ProtectHome=yes\n'):
+                with self.assertRaises(setup.Stop):
+                    setup.sandbox_check({unit: malformed})
+            command.assert_called_once()
+
+    def test_guest_sandbox_failure_precedes_all_credentials_and_packages(self):
+        unit = 'systemd/' + setup.WORKER
+        files = {unit: (Path(__file__).resolve().parents[1] / unit).read_bytes()}
+        for error in (FileNotFoundError(), subprocess.TimeoutExpired('probe', 40), None):
+            with self.subTest(error=error), patch.object(setup.sys.stdin, 'isatty', return_value=True), \
+                    patch.object(setup.sys.stdout, 'isatty', return_value=True), \
+                    patch.object(setup, 'setup_lock', return_value=nullcontext()), \
+                    patch('builtins.input', return_value='INSTALL'), \
+                    patch.object(setup, 'command', side_effect=error, return_value=''), \
+                    patch.object(setup, 'check_inputs') as existing, \
+                    patch.object(setup, 'select_secrets') as supplied, patch.object(setup, 'bootstrap') as apt:
+                with self.assertRaisesRegex(setup.Stop, 'Keep nesting off'):
+                    setup.setup(files, SITE, 'dummy')
+                existing.assert_not_called()
+                supplied.assert_not_called()
+                apt.assert_not_called()
+
     def test_source_check_refuses_extra_modules_changed_code_and_modified_timer(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(setup, 'APP', Path(folder) / 'app'), \
                 patch.object(setup, 'UNITS', Path(folder) / 'units'):
@@ -148,6 +191,7 @@ class GuestWizard(unittest.TestCase):
 
     def test_failed_check_never_runs_provider_tests_or_activation(self):
         with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(setup, 'sandbox_check'), \
                 patch.object(setup.sys.stdin, 'isatty', return_value=True), \
                 patch.object(setup.sys.stdout, 'isatty', return_value=True), \
                 patch.object(setup, 'setup_lock', return_value=nullcontext()), \
@@ -218,6 +262,10 @@ class GuestWizard(unittest.TestCase):
                                 'event_id': ('a' if event == 'incident' else 'b') * 32}
 
         def command(argv, *args, **kwargs):
+            if argv[0] == '/usr/bin/systemd-run':
+                self.assertEqual(steps, [])
+                steps.append('sandbox')
+                return 'credential-readable\n'
             self.assertEqual(argv[0], '/usr/bin/journalctl')
             if argv[-1] == '--sync':
                 return
@@ -246,7 +294,7 @@ class GuestWizard(unittest.TestCase):
                 self.assertTrue(active)
                 bootstrap.assert_called_once()
                 self.assertEqual(answer.call_count, len(replies))
-                self.assertEqual(steps, ['install.yml', 'incident', 'recovery', 'heartbeat', 'heartbeat',
+                self.assertEqual(steps, ['sandbox', 'install.yml', 'incident', 'recovery', 'heartbeat', 'heartbeat',
                                          'failure', 'heartbeat', 'activate.yml'])
                 self.assertEqual(setup.secrets_from(setup.ETC), VALUES)
                 self.assertEqual({p.name for p in base.iterdir()}, {'etc', 'app', 'units'})
@@ -284,6 +332,7 @@ class GuestWizard(unittest.TestCase):
 
     def test_bad_credential_stops_before_package_changes_and_redacts_input(self):
         with patch.object(setup.sys.stdin, 'isatty', return_value=True), \
+                patch.object(setup, 'sandbox_check'), \
                 patch.object(setup.sys.stdout, 'isatty', return_value=True), \
                 patch.object(setup, 'setup_lock', return_value=nullcontext()), \
                 patch.object(setup, 'check_inputs', return_value=None), \

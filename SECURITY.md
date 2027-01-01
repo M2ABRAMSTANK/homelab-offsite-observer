@@ -16,7 +16,10 @@ digest and both public names independently. Never give the reviewer tokens.
 Running any ZIP action, even inspection, executes code from it.
 
 The guest installer runs with root privileges inside a dedicated unprivileged
-LXC. It uses trusted guest package sources, the local console and the supplied
+LXC with nesting off. A transient non-root service tests the guest sandbox
+with a copy of Debian's release string before reading notification inputs.
+Do not enable nesting, grant capabilities or disable the host security
+profile if this fails. The installer uses trusted guest package sources, the local console and the supplied
 localhost inventory. It creates no host login or remote shell. The owner sees
 only notifications and any evidence the operator chooses to return. The sites
 and providers see the guest's public egress address. A compromised guest root,

@@ -33,7 +33,10 @@ You can read the ZIP like a folder. There is no need to extract it, clone a
 repository in the guest, edit YAML or run a script on the hypervisor.
 If Python is missing, see [guest preparation](docs/HOSTING.md#prepare-the-guest).
 
-**INSTALL** installs Debian packages and the service with monitoring off. Enter
+**INSTALL** first checks whether systemd can start a restricted process and
+pass it a harmless sample credential. If this fails, keep nesting off and
+stop. A supported guest then installs Debian packages and the service with
+monitoring off. Enter
 the bot token, numeric chat ID and Healthchecks UUID or ping URL at the hidden
 prompts, or use the [protected files](docs/HOSTING.md#use-existing-credentials).
 **CHECK** tests the approved public sites. **TEST** sends test alerts. Wait for the

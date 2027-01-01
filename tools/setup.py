@@ -76,6 +76,47 @@ def systemctl(*args, output=False):
                    'Check the relevant unit locally and preserve state.', output=output)
 
 
+def sandbox_check(files):
+    """Test the guest's systemd isolation before handling any operator secrets."""
+    keys = {
+        'NoNewPrivileges', 'CapabilityBoundingSet', 'AmbientCapabilities', 'ProtectSystem',
+        'ProtectHome', 'PrivateTmp', 'PrivateDevices', 'ProtectKernelTunables',
+        'ProtectKernelModules', 'ProtectControlGroups', 'ProtectKernelLogs', 'ProtectClock',
+        'RestrictSUIDSGID', 'RestrictRealtime', 'LockPersonality', 'MemoryDenyWriteExecute',
+        'RestrictAddressFamilies', 'SocketBindDeny', 'SystemCallFilter',
+    }
+    # Only the reviewed service's isolation settings. No ExecStart, path
+    # overrides, provider credentials, network probes or persistent units.
+    lines = files['systemd/' + WORKER].decode('ascii').splitlines()
+    settings = [line for line in lines if line.partition('=')[0] in keys]
+    require(len(settings) == len(keys) and {s.partition('=')[0] for s in settings} == keys,
+            'Unexpected service isolation settings. Review the source.')
+    # This is a fixed program, passed directly to isolated Python. Both
+    # copies of the Debian release string contain public information.
+    program = (
+        "import os, pathlib\n"
+        "p = pathlib.Path(os.environ['CREDENTIALS_DIRECTORY']) / 'sample'\n"
+        "if os.geteuid() == 65534 and p.read_bytes() == pathlib.Path('/etc/debian_version').read_bytes():\n"
+        "    print('credential-readable')\n"
+    )
+    problem = ('Guest systemd sandbox or credential check failed. Check host compatibility '
+               'and guest services. Keep nesting off and preserve the security profile. '
+               'No notification inputs were read or packages installed.')
+    print('Checking the guest sandbox with a temporary non-secret credential.', flush=True)
+    try:
+        result = command([
+            '/usr/bin/systemd-run', '--quiet', '--wait', '--pipe', '--collect',
+            '--unit=offsite-observer-sandbox-check.service', '--uid=65534', '--gid=65534',
+            '--property=RuntimeMaxSec=15s', '--property=TimeoutStartSec=15s',
+            '--property=TimeoutStopSec=5s', '--property=LoadCredential=sample:/etc/debian_version',
+            *('--property=' + setting for setting in settings),
+            '/usr/bin/python3', '-I', '-S', '-B', '-c', program,
+        ], problem, timeout=40, output=True)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise Stop(problem) from None
+    require(result == 'credential-readable\n', problem)
+
+
 def ensure_quiet():
     active = systemctl('list-units', '--state=active,activating,deactivating,reloading',
                        '--no-legend', '--plain', 'offsite-observer*.service', TIMER, output=True)
@@ -368,9 +409,11 @@ def setup_lock():
 
 def setup(files, site, digest):
     require(sys.stdin.isatty() and sys.stdout.isatty(), 'Use a private interactive guest console.')
-    confirm('INSTALL', 'Dedicated unprivileged LXC with approved public targets? Install Debian packages, '
+    confirm('INSTALL', 'Dedicated unprivileged LXC, nesting off and public targets approved? '
+            'Test guest isolation, then install Debian packages, '
             'the local service and its protected credentials with monitoring off?')
     with setup_lock():
+        sandbox_check(files)
         existing = check_inputs(site, digest)
         try:
             values = select_secrets(existing)
@@ -406,7 +449,8 @@ def run(action, files, revision, site, digest):
             guest_check.platform()
             guest_check.paths()
         except (OSError, ValueError, subprocess.SubprocessError):
-            raise Stop('Use an unprivileged Debian 12/13 systemd LXC as guest root. Check paths and account ownership.')
+            raise Stop('Use an unprivileged Debian 12/13 systemd LXC as guest root. Keep nesting off. '
+                       'Check paths and account ownership.')
         if action == 'setup':
             bundle.describe(site, revision)
             setup(files, site, digest)
